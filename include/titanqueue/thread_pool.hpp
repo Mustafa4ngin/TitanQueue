@@ -1,0 +1,103 @@
+#pragma once
+#include "common.hpp"
+#include <thread>
+#include <vector>
+#include <deque>
+#include <mutex>
+#include <condition_variable>
+#include <atomic>
+#include <functional>
+#include <future>
+#include <random>
+
+namespace titanqueue {
+
+class WorkStealingDeque {
+public:
+    void push_bottom(std::function<void()> task);
+    std::function<void()> pop_bottom();
+    std::function<void()> steal();
+    size_t size() const;
+    bool empty() const;
+
+private:
+    mutable std::mutex mtx_;
+    std::deque<std::function<void()>> deque_;
+};
+
+struct WorkerStats {
+    std::atomic<uint64_t> tasks_executed{0};
+    std::atomic<uint64_t> tasks_stolen{0};
+    std::atomic<uint64_t> steal_attempts{0};
+    std::atomic<uint64_t> steal_failures{0};
+    std::atomic<uint64_t> idle_cycles{0};
+};
+
+class ThreadPool {
+public:
+    explicit ThreadPool(size_t num_threads = 0);
+    ~ThreadPool();
+
+    ThreadPool(const ThreadPool&) = delete;
+    ThreadPool& operator=(const ThreadPool&) = delete;
+
+    template <typename F, typename... Args>
+    auto submit(F&& f, Args&&... args)
+        -> std::future<typename std::invoke_result<F, Args...>::type>;
+
+    void submit_void(std::function<void()> task);
+
+    void wait_all();
+    void shutdown();
+
+    size_t thread_count() const;
+    size_t pending_tasks() const;
+    bool is_running() const;
+
+    struct PoolStats {
+        uint64_t total_tasks_executed = 0;
+        uint64_t total_steals = 0;
+        uint64_t total_steal_attempts = 0;
+        uint64_t total_steal_failures = 0;
+        size_t active_threads = 0;
+    };
+
+    PoolStats stats() const;
+    const WorkerStats& worker_stats(size_t idx) const;
+
+private:
+    void worker_loop(size_t worker_id);
+    bool try_steal(size_t thief_id, std::function<void()>& task);
+
+    std::vector<std::thread> workers_;
+    std::vector<WorkStealingDeque> queues_;
+    std::vector<WorkerStats> worker_stats_;
+
+    mutable std::mutex global_mtx_;
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> global_queue_;
+
+    std::atomic<bool> running_{true};
+    std::atomic<size_t> active_workers_{0};
+    std::atomic<uint64_t> pending_{0};
+    std::atomic<uint64_t> next_queue_{0};
+};
+
+template <typename F, typename... Args>
+auto ThreadPool::submit(F&& f, Args&&... args)
+    -> std::future<typename std::invoke_result<F, Args...>::type>
+{
+    using RetType = typename std::invoke_result<F, Args...>::type;
+    auto task = std::make_shared<std::packaged_task<RetType()>>(
+        std::bind(std::forward<F>(f), std::forward<Args>(args)...));
+    auto future = task->get_future();
+
+    ++pending_;
+    size_t target = next_queue_.fetch_add(1) % queues_.size();
+    queues_[target].push_bottom([task]() { (*task)(); });
+
+    cv_.notify_one();
+    return future;
+}
+
+} // namespace titanqueue
