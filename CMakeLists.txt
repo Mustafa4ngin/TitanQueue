@@ -23,6 +23,7 @@ set(TITAN_SOURCES
     src/pipeline.cpp
     src/exporter.cpp
     src/barrier.cpp
+    src/future.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
