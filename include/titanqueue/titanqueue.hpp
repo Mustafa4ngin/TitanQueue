@@ -11,3 +11,7 @@
 #include "resource.hpp"
 #include "cache.hpp"
 #include "retry.hpp"
+#include "monitor.hpp"
+#include "pipeline.hpp"
+#include "exporter.hpp"
+#include "barrier.hpp"
