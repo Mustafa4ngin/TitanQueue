@@ -6,6 +6,7 @@ namespace titanqueue {
 
 // --- DotExporter ---
 
+DotExporter::DotExporter() : config_() {}
 DotExporter::DotExporter(DotConfig config) : config_(std::move(config)) {}
 
 std::string DotExporter::export_graph(const TaskGraph& graph) const {

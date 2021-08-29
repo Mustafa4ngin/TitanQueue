@@ -128,6 +128,16 @@ private:
 
 class IdGenerator {
 public:
+    IdGenerator() = default;
+    IdGenerator(IdGenerator&& other) noexcept
+        : counter_(other.counter_.load()) {}
+    IdGenerator& operator=(IdGenerator&& other) noexcept {
+        counter_.store(other.counter_.load());
+        return *this;
+    }
+    IdGenerator(const IdGenerator&) = delete;
+    IdGenerator& operator=(const IdGenerator&) = delete;
+
     TaskId next() { return ++counter_; }
     TaskId current() const { return counter_.load(); }
 

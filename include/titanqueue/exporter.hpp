@@ -12,20 +12,27 @@ namespace titanqueue {
 class DotExporter {
 public:
     struct DotConfig {
-        std::string graph_name = "TaskGraph";
-        std::string rankdir = "TB";
-        bool show_weights = false;
-        bool show_labels = true;
-        std::string node_shape = "box";
-        std::string node_style = "filled";
-        std::string completed_color = "#90EE90";
-        std::string failed_color = "#FF6B6B";
-        std::string pending_color = "#87CEEB";
-        std::string running_color = "#FFD700";
-        std::string cancelled_color = "#D3D3D3";
+        std::string graph_name;
+        std::string rankdir;
+        bool show_weights;
+        bool show_labels;
+        std::string node_shape;
+        std::string node_style;
+        std::string completed_color;
+        std::string failed_color;
+        std::string pending_color;
+        std::string running_color;
+        std::string cancelled_color;
+        DotConfig()
+            : graph_name("TaskGraph"), rankdir("TB"), show_weights(false),
+              show_labels(true), node_shape("box"), node_style("filled"),
+              completed_color("#90EE90"), failed_color("#FF6B6B"),
+              pending_color("#87CEEB"), running_color("#FFD700"),
+              cancelled_color("#D3D3D3") {}
     };
 
-    explicit DotExporter(DotConfig config = {});
+    DotExporter();
+    explicit DotExporter(DotConfig config);
 
     std::string export_graph(const TaskGraph& graph) const;
     std::string export_graph_with_state(

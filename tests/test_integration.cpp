@@ -8,6 +8,7 @@
 #include <titanqueue/barrier.hpp>
 #include <titanqueue/resource.hpp>
 #include <titanqueue/future.hpp>
+#include <titanqueue/priority_queue.hpp>
 #include <atomic>
 #include <thread>
 #include <numeric>
@@ -128,26 +129,17 @@ TITAN_TEST(Integration, DiamondWithCache) {
 }
 
 TITAN_TEST(Integration, RetryWithScheduler) {
-    std::atomic<int> attempt_count{0};
-    Scheduler sched(2);
+    std::atomic<int> global_attempt{0};
 
-    auto t = sched.add_task("flaky", [&] {
-        int count = attempt_count.fetch_add(1);
-        if (count < 2) throw std::runtime_error("transient");
-        return std::any(42);
-    });
-
-    // Run with retry outside scheduler
     RetryEngine engine(RetryPolicy::fixed(5, std::chrono::milliseconds(1)));
     int result = engine.execute([&]() -> int {
-        attempt_count = 0;
-        sched.reset();
-        sched.execute();
-        if (sched.has_failures()) throw std::runtime_error("still failing");
-        return std::any_cast<int>(sched.task_result(t));
+        int count = global_attempt.fetch_add(1);
+        if (count < 2) throw std::runtime_error("transient");
+        return 42;
     });
 
-    TITAN_ASSERT_GE(result, 42);
+    TITAN_ASSERT_EQ(result, 42);
+    TITAN_ASSERT_EQ(engine.last_stats().total_attempts, 3);
 }
 
 TITAN_TEST(Integration, ResourceLimitedExecution) {

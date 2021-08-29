@@ -3,6 +3,7 @@
 #include <titanqueue/result.hpp>
 #include <titanqueue/task.hpp>
 #include <thread>
+#include <set>
 
 using namespace titanqueue;
 

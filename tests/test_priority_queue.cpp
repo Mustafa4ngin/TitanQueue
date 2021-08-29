@@ -26,7 +26,11 @@ TITAN_TEST(PriorityQueue, MinHeap) {
         auto [id, p] = pq.pop();
         order.push_back(p);
     }
-    TITAN_ASSERT_EQ(order, (std::vector<int>{5, 10, 20, 30}));
+    std::vector<int> expected{5, 10, 20, 30};
+    TITAN_ASSERT_EQ(order.size(), expected.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+        TITAN_ASSERT_EQ(order[i], expected[i]);
+    }
 }
 
 TITAN_TEST(PriorityQueue, MaxHeap) {

@@ -44,8 +44,10 @@ ThreadPool::ThreadPool(size_t num_threads) {
         if (num_threads == 0) num_threads = 2;
     }
 
-    queues_.resize(num_threads);
-    worker_stats_.resize(num_threads);
+    for (size_t i = 0; i < num_threads; ++i) {
+        queues_.push_back(std::make_unique<WorkStealingDeque>());
+        worker_stats_.push_back(std::make_unique<WorkerStats>());
+    }
 
     for (size_t i = 0; i < num_threads; ++i) {
         workers_.emplace_back(&ThreadPool::worker_loop, this, i);
@@ -60,7 +62,7 @@ void ThreadPool::submit_void(std::function<void()> task) {
     if (!running_) return;
     ++pending_;
     size_t target = next_queue_.fetch_add(1) % queues_.size();
-    queues_[target].push_bottom(std::move(task));
+    queues_[target]->push_bottom(std::move(task));
     cv_.notify_one();
 }
 
@@ -93,17 +95,17 @@ bool ThreadPool::is_running() const {
 ThreadPool::PoolStats ThreadPool::stats() const {
     PoolStats ps;
     for (size_t i = 0; i < worker_stats_.size(); ++i) {
-        ps.total_tasks_executed += worker_stats_[i].tasks_executed.load();
-        ps.total_steals += worker_stats_[i].tasks_stolen.load();
-        ps.total_steal_attempts += worker_stats_[i].steal_attempts.load();
-        ps.total_steal_failures += worker_stats_[i].steal_failures.load();
+        ps.total_tasks_executed += worker_stats_[i]->tasks_executed.load();
+        ps.total_steals += worker_stats_[i]->tasks_stolen.load();
+        ps.total_steal_attempts += worker_stats_[i]->steal_attempts.load();
+        ps.total_steal_failures += worker_stats_[i]->steal_failures.load();
     }
     ps.active_threads = active_workers_.load();
     return ps;
 }
 
 const WorkerStats& ThreadPool::worker_stats(size_t idx) const {
-    return worker_stats_.at(idx);
+    return *worker_stats_.at(idx);
 }
 
 void ThreadPool::worker_loop(size_t worker_id) {
@@ -113,7 +115,7 @@ void ThreadPool::worker_loop(size_t worker_id) {
         std::function<void()> task;
 
         // Try own queue first
-        task = queues_[worker_id].pop_bottom();
+        task = queues_[worker_id]->pop_bottom();
 
         // Try global queue
         if (!task) {
@@ -127,13 +129,13 @@ void ThreadPool::worker_loop(size_t worker_id) {
         // Try stealing from another worker
         if (!task) {
             if (try_steal(worker_id, task)) {
-                worker_stats_[worker_id].tasks_stolen.fetch_add(1);
+                worker_stats_[worker_id]->tasks_stolen.fetch_add(1);
             }
         }
 
         if (task) {
             active_workers_.fetch_add(1);
-            worker_stats_[worker_id].tasks_executed.fetch_add(1);
+            worker_stats_[worker_id]->tasks_executed.fetch_add(1);
             try {
                 task();
             } catch (...) {
@@ -142,10 +144,10 @@ void ThreadPool::worker_loop(size_t worker_id) {
             active_workers_.fetch_sub(1);
             pending_.fetch_sub(1);
         } else {
-            worker_stats_[worker_id].idle_cycles.fetch_add(1);
+            worker_stats_[worker_id]->idle_cycles.fetch_add(1);
             std::unique_lock<std::mutex> lock(global_mtx_);
             cv_.wait_for(lock, std::chrono::milliseconds(1), [this, worker_id] {
-                return !running_ || !queues_[worker_id].empty() ||
+                return !running_ || !queues_[worker_id]->empty() ||
                        !global_queue_.empty();
             });
         }
@@ -156,17 +158,17 @@ bool ThreadPool::try_steal(size_t thief_id, std::function<void()>& task) {
     size_t n = queues_.size();
     if (n <= 1) return false;
 
-    worker_stats_[thief_id].steal_attempts.fetch_add(1);
+    worker_stats_[thief_id]->steal_attempts.fetch_add(1);
 
     // Round-robin starting from a random victim
     size_t start = (thief_id + 1) % n;
     for (size_t i = 0; i < n - 1; ++i) {
         size_t victim = (start + i) % n;
-        task = queues_[victim].steal();
+        task = queues_[victim]->steal();
         if (task) return true;
     }
 
-    worker_stats_[thief_id].steal_failures.fetch_add(1);
+    worker_stats_[thief_id]->steal_failures.fetch_add(1);
     return false;
 }
 

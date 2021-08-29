@@ -70,8 +70,8 @@ private:
     bool try_steal(size_t thief_id, std::function<void()>& task);
 
     std::vector<std::thread> workers_;
-    std::vector<WorkStealingDeque> queues_;
-    std::vector<WorkerStats> worker_stats_;
+    std::vector<std::unique_ptr<WorkStealingDeque>> queues_;
+    std::vector<std::unique_ptr<WorkerStats>> worker_stats_;
 
     mutable std::mutex global_mtx_;
     std::condition_variable cv_;
@@ -94,7 +94,7 @@ auto ThreadPool::submit(F&& f, Args&&... args)
 
     ++pending_;
     size_t target = next_queue_.fetch_add(1) % queues_.size();
-    queues_[target].push_bottom([task]() { (*task)(); });
+    queues_[target]->push_bottom([task]() { (*task)(); });
 
     cv_.notify_one();
     return future;
