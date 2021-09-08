@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config.hpp"
 #include "common.hpp"
 #include "result.hpp"
 #include "task.hpp"
