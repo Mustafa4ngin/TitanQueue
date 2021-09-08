@@ -20,6 +20,7 @@ using TimePoint = Clock::time_point;
 using Duration = Clock::duration;
 
 constexpr TaskId INVALID_TASK_ID = 0;
+constexpr size_t MAX_TASK_NAME_LENGTH = 256;
 
 enum class TaskState : uint8_t {
     Pending,
