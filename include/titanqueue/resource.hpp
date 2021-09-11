@@ -56,6 +56,7 @@ public:
     ResourceStats resource_stats(const std::string& name) const;
     std::vector<ResourceStats> all_stats() const;
     size_t resource_count() const;
+    void unregister_resource(const std::string& name);
 
 private:
     struct ResourceData {

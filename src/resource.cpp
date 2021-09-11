@@ -121,6 +121,11 @@ size_t ResourceLimiter::resource_count() const {
     return resources_.size();
 }
 
+void ResourceLimiter::unregister_resource(const std::string& name) {
+    std::lock_guard<std::mutex> lock(reg_mtx_);
+    resources_.erase(name);
+}
+
 ResourceLimiter::ResourceData& ResourceLimiter::get_resource(
     const std::string& name) {
     std::lock_guard<std::mutex> lock(reg_mtx_);
