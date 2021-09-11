@@ -67,6 +67,7 @@ public:
 
     void set_node_weight(TaskId id, double w);
     double node_weight(TaskId id) const;
+    bool is_dag() const;
 
 private:
     struct NodeData {

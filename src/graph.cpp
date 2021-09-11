@@ -551,4 +551,8 @@ double TaskGraph::node_weight(TaskId id) const {
     return nodes_.at(id).weight;
 }
 
+bool TaskGraph::is_dag() const {
+    return !has_cycle();
+}
+
 } // namespace titanqueue
