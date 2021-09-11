@@ -100,6 +100,14 @@ size_t ResultCache::max_size() const {
     return max_size_;
 }
 
+void ResultCache::resize(size_t new_max) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    max_size_ = new_max;
+    while (entries_.size() > max_size_ && !entries_.empty()) {
+        evict_one();
+    }
+}
+
 void ResultCache::register_dependency(TaskId dependent, TaskId dependency) {
     std::lock_guard<std::mutex> lock(mtx_);
     dep_graph_[dependency].insert(dependent);
