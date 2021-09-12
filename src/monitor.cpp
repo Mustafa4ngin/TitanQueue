@@ -192,4 +192,9 @@ void ExecutionMonitor::clear() {
     first_set_ = false;
 }
 
+size_t ExecutionMonitor::task_count() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    return timings_.size();
+}
+
 } // namespace titanqueue

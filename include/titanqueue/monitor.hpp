@@ -82,6 +82,7 @@ public:
     std::vector<TaskId> bottlenecks(size_t top_n = 5) const;
 
     void clear();
+    size_t task_count() const;
 
 private:
     mutable std::mutex mtx_;
