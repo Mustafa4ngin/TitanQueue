@@ -75,6 +75,7 @@ public:
     };
 
     const RetryStats& last_stats() const { return stats_; }
+    void set_policy(const RetryPolicy& policy) { policy_ = policy; }
 
 private:
     RetryPolicy policy_;
