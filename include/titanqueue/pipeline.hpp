@@ -68,6 +68,7 @@ public:
     TaskId stage_id(const std::string& name) const;
 
     void clear();
+    std::vector<std::string> stage_names() const;
 
 private:
     TaskId add_internal(const std::string& name, TaskFunction work,

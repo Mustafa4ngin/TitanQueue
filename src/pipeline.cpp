@@ -182,4 +182,11 @@ void PipelineBuilder::clear() {
     name_index_.clear();
 }
 
+std::vector<std::string> PipelineBuilder::stage_names() const {
+    std::vector<std::string> names;
+    names.reserve(stages_.size());
+    for (auto& s : stages_) names.push_back(s.name);
+    return names;
+}
+
 } // namespace titanqueue
