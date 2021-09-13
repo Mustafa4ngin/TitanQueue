@@ -96,4 +96,8 @@ void SpinLock::unlock() {
     flag_.clear(std::memory_order_release);
 }
 
+bool SpinLock::is_locked() const {
+    return const_cast<std::atomic_flag&>(flag_).test(std::memory_order_relaxed);
+}
+
 } // namespace titanqueue

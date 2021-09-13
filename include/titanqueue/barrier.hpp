@@ -68,6 +68,7 @@ public:
     void lock();
     bool try_lock();
     void unlock();
+    bool is_locked() const;
 
 private:
     std::atomic_flag flag_ = ATOMIC_FLAG_INIT;
