@@ -41,6 +41,12 @@ struct TaskDescriptor {
         return Duration::zero();
     }
 
+    bool is_terminal() const {
+        return state == TaskState::Completed ||
+               state == TaskState::Failed ||
+               state == TaskState::Cancelled;
+    }
+
     Duration wait_time() const {
         if (state == TaskState::Pending) return Clock::now() - created_at;
         return started_at - created_at;
