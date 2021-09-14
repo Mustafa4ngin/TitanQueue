@@ -64,6 +64,8 @@ public:
         return f(error_msg());
     }
 
+    explicit operator bool() const { return is_ok(); }
+
     template <typename F>
     Result map_err(F&& f) const {
         if (is_ok()) return *this;
