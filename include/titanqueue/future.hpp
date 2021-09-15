@@ -170,6 +170,9 @@ public:
         return future;
     }
 
+    bool is_fulfilled() const { return state_->state() == FutureState::Fulfilled; }
+    bool is_rejected() const { return state_->state() == FutureState::Rejected; }
+
     std::shared_ptr<SharedState> shared_state() const { return state_; }
 
 private:
