@@ -92,6 +92,10 @@ bool ThreadPool::is_running() const {
     return running_.load();
 }
 
+bool ThreadPool::is_idle() const {
+    return pending_.load() == 0 && active_workers_.load() == 0;
+}
+
 ThreadPool::PoolStats ThreadPool::stats() const {
     PoolStats ps;
     for (size_t i = 0; i < worker_stats_.size(); ++i) {

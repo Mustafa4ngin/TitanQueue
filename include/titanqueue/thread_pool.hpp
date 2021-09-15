@@ -53,6 +53,7 @@ public:
     size_t thread_count() const;
     size_t pending_tasks() const;
     bool is_running() const;
+    bool is_idle() const;
 
     struct PoolStats {
         uint64_t total_tasks_executed = 0;
