@@ -555,4 +555,10 @@ bool TaskGraph::is_dag() const {
     return !has_cycle();
 }
 
+size_t TaskGraph::depth() const {
+    if (has_cycle()) return 0;
+    auto levels = topological_levels();
+    return levels.size();
+}
+
 } // namespace titanqueue
