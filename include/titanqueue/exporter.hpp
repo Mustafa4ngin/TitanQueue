@@ -60,6 +60,8 @@ public:
     std::string export_gantt(const ExecutionMonitor& monitor) const;
 
 private:
+    std::string export_timings(const ExecutionMonitor& monitor) const;
+
     static std::string escape_json(const std::string& s);
 };
 

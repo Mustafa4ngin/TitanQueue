@@ -215,6 +215,27 @@ std::string JsonExporter::export_gantt(const ExecutionMonitor& monitor) const {
     return ss.str();
 }
 
+std::string JsonExporter::export_timings(const ExecutionMonitor& monitor) const {
+    auto timings = monitor.all_timings();
+    std::ostringstream ss;
+    ss << "[\n";
+    for (size_t i = 0; i < timings.size(); ++i) {
+        auto& t = timings[i];
+        double exec_ms = std::chrono::duration<double, std::milli>(t.exec_duration()).count();
+        double wait_ms = std::chrono::duration<double, std::milli>(t.wait_duration()).count();
+        ss << "  {\"id\": " << t.id
+           << ", \"name\": \"" << escape_json(t.name) << "\""
+           << ", \"state\": \"" << task_state_str(t.final_state) << "\""
+           << std::fixed << std::setprecision(2)
+           << ", \"exec_ms\": " << exec_ms
+           << ", \"wait_ms\": " << wait_ms << "}";
+        if (i + 1 < timings.size()) ss << ",";
+        ss << "\n";
+    }
+    ss << "]";
+    return ss.str();
+}
+
 std::string JsonExporter::escape_json(const std::string& s) {
     std::ostringstream ss;
     for (char c : s) {
