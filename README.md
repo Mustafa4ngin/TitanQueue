@@ -86,6 +86,15 @@ int main() {
         └───────────┘ └───────┘ └───────────┘
 ```
 
+## Project Stats
+
+- **Language:** C++17
+- **Lines of Code:** 7,800+
+- **Test Count:** 301 (all passing)
+- **Source Files:** 45+
+- **Modules:** 12 interdependent modules
+- **External Dependencies:** None (C++17 standard library only)
+
 ## License
 
 MIT
