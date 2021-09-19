@@ -32,6 +32,7 @@ public:
     size_t size() const;
     size_t max_size() const;
     void resize(size_t new_max);
+    bool is_full() const;
 
     void register_dependency(TaskId dependent, TaskId dependency);
     void invalidate_cascade(TaskId changed_id);
