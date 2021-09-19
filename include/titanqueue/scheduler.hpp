@@ -76,6 +76,7 @@ public:
 
     bool has_failures() const;
     std::vector<TaskId> failed_tasks() const;
+    std::vector<TaskId> completed_tasks() const;
 
 private:
     void execute_internal();

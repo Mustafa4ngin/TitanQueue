@@ -202,6 +202,15 @@ std::vector<TaskId> Scheduler::failed_tasks() const {
     return result;
 }
 
+std::vector<TaskId> Scheduler::completed_tasks() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    std::vector<TaskId> result;
+    for (auto& [id, task] : tasks_) {
+        if (task.state == TaskState::Completed) result.push_back(id);
+    }
+    return result;
+}
+
 void Scheduler::dispatch_ready_tasks() {
     std::lock_guard<std::mutex> lock(mtx_);
     for (auto& [id, task] : tasks_) {
