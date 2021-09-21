@@ -52,6 +52,10 @@ inline const char* task_state_str(TaskState s) {
     return "Unknown";
 }
 
+inline bool is_terminal_state(TaskState s) {
+    return s == TaskState::Completed || s == TaskState::Failed || s == TaskState::Cancelled;
+}
+
 inline const char* task_priority_str(TaskPriority p) {
     switch (p) {
         case TaskPriority::Low:      return "Low";
