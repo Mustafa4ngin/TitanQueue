@@ -39,6 +39,9 @@ public:
 
     std::vector<TaskId> successors(TaskId id) const;
     std::vector<TaskId> predecessors(TaskId id) const;
+    // Zero-allocation accessors returning const references to internal sets
+    const std::unordered_map<TaskId, double>& successors_raw(TaskId id) const;
+    const std::unordered_set<TaskId>& incoming_set(TaskId id) const;
     size_t in_degree(TaskId id) const;
     size_t out_degree(TaskId id) const;
     std::vector<TaskId> roots() const;

@@ -614,3 +614,47 @@ TITAN_TEST(Graph, DepthLinearChain) {
     for (int i = 1; i < 5; ++i) g.add_edge(i, i + 1);
     TITAN_ASSERT_EQ(g.depth(), 5u);
 }
+
+TITAN_TEST(Graph, SuccessorsRawZeroAlloc) {
+    TaskGraph g;
+    g.add_node_with_id(1, "A");
+    g.add_node_with_id(2, "B");
+    g.add_node_with_id(3, "C");
+    g.add_edge(1, 2);
+    g.add_edge(1, 3);
+    const auto& raw = g.successors_raw(1);
+    TITAN_ASSERT_EQ(raw.size(), 2u);
+    TITAN_ASSERT(raw.count(2) > 0);
+    TITAN_ASSERT(raw.count(3) > 0);
+}
+
+TITAN_TEST(Graph, IncomingSetZeroAlloc) {
+    TaskGraph g;
+    g.add_node_with_id(1, "A");
+    g.add_node_with_id(2, "B");
+    g.add_node_with_id(3, "C");
+    g.add_edge(1, 3);
+    g.add_edge(2, 3);
+    const auto& incoming = g.incoming_set(3);
+    TITAN_ASSERT_EQ(incoming.size(), 2u);
+    TITAN_ASSERT(incoming.count(1) > 0);
+    TITAN_ASSERT(incoming.count(2) > 0);
+}
+
+TITAN_TEST(Graph, TransitiveClosureOptimized) {
+    // Chain: 1->2->3->4
+    TaskGraph g;
+    for (int i = 1; i <= 4; ++i) g.add_node_with_id(i, "");
+    g.add_edge(1, 2);
+    g.add_edge(2, 3);
+    g.add_edge(3, 4);
+    auto tc = g.transitive_closure();
+    // All transitive edges should exist
+    TITAN_ASSERT_TRUE(tc.has_edge(1, 2));
+    TITAN_ASSERT_TRUE(tc.has_edge(1, 3));
+    TITAN_ASSERT_TRUE(tc.has_edge(1, 4));
+    TITAN_ASSERT_TRUE(tc.has_edge(2, 3));
+    TITAN_ASSERT_TRUE(tc.has_edge(2, 4));
+    TITAN_ASSERT_TRUE(tc.has_edge(3, 4));
+    TITAN_ASSERT_EQ(tc.edge_count(), 6u);
+}

@@ -76,6 +76,7 @@ private:
 
     mutable std::mutex global_mtx_;
     std::condition_variable cv_;
+    std::condition_variable done_cv_;  // notified when pending_ reaches 0
     std::deque<std::function<void()>> global_queue_;
 
     std::atomic<bool> running_{true};

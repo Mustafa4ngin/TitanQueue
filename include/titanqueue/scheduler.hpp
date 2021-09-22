@@ -81,12 +81,13 @@ public:
 private:
     void execute_internal();
     void dispatch_ready_tasks();
+    void dispatch_successors(TaskId completed_id);
+    void dispatch_task_locked(TaskId id);
     void on_task_complete(TaskId id);
     void on_task_failed(TaskId id);
     void cancel_descendants(TaskId id);
     bool all_predecessors_done(TaskId id) const;
     bool all_predecessors_done_locked(TaskId id) const;
-    size_t failed_count_locked() const;
     void on_task_complete_internal(TaskId id);
 
     SchedulerConfig config_;
@@ -99,6 +100,7 @@ private:
     std::unique_ptr<ThreadPool> pool_;
 
     std::atomic<size_t> completed_{0};
+    std::atomic<size_t> finished_count_{0};  // completed + failed + cancelled
     std::atomic<size_t> dispatched_{0};
     std::atomic<bool> failed_{false};
     std::atomic<bool> executing_{false};

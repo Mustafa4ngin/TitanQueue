@@ -55,6 +55,7 @@ void Scheduler::add_dependencies(TaskId dependent,
 void Scheduler::execute() {
     executing_ = true;
     completed_ = 0;
+    finished_count_ = 0;
     dispatched_ = 0;
     failed_ = false;
 
@@ -83,7 +84,7 @@ void Scheduler::execute() {
     {
         std::unique_lock<std::mutex> lock(mtx_);
         done_cv_.wait(lock, [this] {
-            return completed_ + failed_count_locked() >= tasks_.size();
+            return finished_count_.load() >= tasks_.size();
         });
     }
 
@@ -155,8 +156,10 @@ size_t Scheduler::completed_count() const {
 }
 
 size_t Scheduler::failed_count() const {
-    std::lock_guard<std::mutex> lock(mtx_);
-    return failed_count_locked();
+    // Count from finished_count minus completed to avoid full scan
+    size_t fin = finished_count_.load();
+    size_t comp = completed_.load();
+    return fin > comp ? fin - comp : 0;
 }
 
 const TaskGraph& Scheduler::graph() const {
@@ -172,6 +175,7 @@ void Scheduler::reset() {
         task.result = std::any{};
     }
     completed_ = 0;
+    finished_count_ = 0;
     dispatched_ = 0;
     failed_ = false;
 }
@@ -181,16 +185,13 @@ void Scheduler::cancel_all() {
     for (auto& [id, task] : tasks_) {
         if (task.state == TaskState::Pending || task.state == TaskState::Ready) {
             task.mark_cancelled();
+            finished_count_.fetch_add(1);
         }
     }
 }
 
 bool Scheduler::has_failures() const {
-    std::lock_guard<std::mutex> lock(mtx_);
-    for (auto& [id, task] : tasks_) {
-        if (task.state == TaskState::Failed) return true;
-    }
-    return false;
+    return failed_.load();
 }
 
 std::vector<TaskId> Scheduler::failed_tasks() const {
@@ -211,57 +212,81 @@ std::vector<TaskId> Scheduler::completed_tasks() const {
     return result;
 }
 
+// Shared task dispatch logic — submits a single task to the pool (must hold mtx_)
+void Scheduler::dispatch_task_locked(TaskId id) {
+    auto it = tasks_.find(id);
+    if (it == tasks_.end()) return;
+    auto& task = it->second;
+    task.state = TaskState::Ready;
+    dispatched_.fetch_add(1);
+
+    pool_->submit_void([this, id]() {
+        TaskFunction work_fn;
+        {
+            std::lock_guard<std::mutex> lock(mtx_);
+            auto it = tasks_.find(id);
+            if (it == tasks_.end()) return;
+            if (it->second.state == TaskState::Cancelled) {
+                on_task_complete_internal(id);
+                return;
+            }
+            it->second.mark_running();
+            work_fn = it->second.work;
+        }
+
+        try {
+            std::any result;
+            if (work_fn) result = work_fn();
+
+            {
+                std::lock_guard<std::mutex> lock(mtx_);
+                tasks_[id].mark_completed(std::move(result));
+            }
+            on_task_complete(id);
+        } catch (const std::exception& e) {
+            {
+                std::lock_guard<std::mutex> lock(mtx_);
+                tasks_[id].mark_failed(e.what());
+            }
+            on_task_failed(id);
+        }
+    });
+}
+
+// Initial dispatch: scan all tasks for root nodes (no predecessors)
 void Scheduler::dispatch_ready_tasks() {
     std::lock_guard<std::mutex> lock(mtx_);
     for (auto& [id, task] : tasks_) {
         if (task.state != TaskState::Pending) continue;
         if (!all_predecessors_done_locked(id)) continue;
+        dispatch_task_locked(id);
+    }
+}
 
-        task.state = TaskState::Ready;
-        dispatched_.fetch_add(1);
-
-        pool_->submit_void([this, id]() {
-            TaskFunction work_fn;
-            {
-                std::lock_guard<std::mutex> lock(mtx_);
-                auto it = tasks_.find(id);
-                if (it == tasks_.end()) return;
-                if (it->second.state == TaskState::Cancelled) {
-                    on_task_complete_internal(id);
-                    return;
-                }
-                it->second.mark_running();
-                work_fn = it->second.work;
-            }
-
-            try {
-                std::any result;
-                if (work_fn) result = work_fn();
-
-                {
-                    std::lock_guard<std::mutex> lock(mtx_);
-                    tasks_[id].mark_completed(std::move(result));
-                }
-                on_task_complete(id);
-            } catch (const std::exception& e) {
-                {
-                    std::lock_guard<std::mutex> lock(mtx_);
-                    tasks_[id].mark_failed(e.what());
-                }
-                on_task_failed(id);
-            }
-        });
+// Targeted dispatch after a task completes: only check its successors
+void Scheduler::dispatch_successors(TaskId completed_id) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (!graph_.has_node(completed_id)) return;
+    // Only check direct successors of the completed task
+    for (auto& [succ, _] : graph_.successors_raw(completed_id)) {
+        auto it = tasks_.find(succ);
+        if (it == tasks_.end() || it->second.state != TaskState::Pending) continue;
+        if (all_predecessors_done_locked(succ)) {
+            dispatch_task_locked(succ);
+        }
     }
 }
 
 void Scheduler::on_task_complete(TaskId id) {
     completed_.fetch_add(1);
-    dispatch_ready_tasks();
+    finished_count_.fetch_add(1);
+    dispatch_successors(id);
     done_cv_.notify_all();
 }
 
 void Scheduler::on_task_failed(TaskId id) {
     failed_ = true;
+    finished_count_.fetch_add(1);
 
     if (config_.failure_policy == FailurePolicy::FailFast) {
         cancel_all();
@@ -273,7 +298,7 @@ void Scheduler::on_task_failed(TaskId id) {
         cancel_descendants(id);
     }
 
-    dispatch_ready_tasks();
+    dispatch_successors(id);
     done_cv_.notify_all();
 }
 
@@ -286,7 +311,7 @@ void Scheduler::cancel_descendants(TaskId id) {
             (it->second.state == TaskState::Pending ||
              it->second.state == TaskState::Ready)) {
             it->second.mark_cancelled();
-            completed_.fetch_add(1);
+            finished_count_.fetch_add(1);
         }
     }
 }
@@ -297,8 +322,9 @@ bool Scheduler::all_predecessors_done(TaskId id) const {
 }
 
 bool Scheduler::all_predecessors_done_locked(TaskId id) const {
-    auto preds = graph_.predecessors(id);
-    for (TaskId p : preds) {
+    // Use direct incoming set access instead of allocating a sorted vector
+    const auto& incoming = graph_.incoming_set(id);
+    for (TaskId p : incoming) {
         auto it = tasks_.find(p);
         if (it == tasks_.end()) continue;
         if (it->second.state != TaskState::Completed &&
@@ -309,18 +335,8 @@ bool Scheduler::all_predecessors_done_locked(TaskId id) const {
     return true;
 }
 
-size_t Scheduler::failed_count_locked() const {
-    size_t count = 0;
-    for (auto& [id, task] : tasks_) {
-        if (task.state == TaskState::Failed ||
-            task.state == TaskState::Cancelled) {
-            ++count;
-        }
-    }
-    return count;
-}
-
 void Scheduler::on_task_complete_internal(TaskId id) {
+    finished_count_.fetch_add(1);
     completed_.fetch_add(1);
     done_cv_.notify_all();
 }

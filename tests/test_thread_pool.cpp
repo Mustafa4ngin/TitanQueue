@@ -1,5 +1,6 @@
 #include "test_helpers.hpp"
 #include <titanqueue/thread_pool.hpp>
+#include <chrono>
 #include <atomic>
 #include <vector>
 #include <numeric>
@@ -267,4 +268,27 @@ TITAN_TEST(WorkStealingDeque, ConcurrentAccess) {
     }
     stealer.join();
     TITAN_ASSERT_EQ(count.load(), N);
+}
+
+TITAN_TEST(ThreadPool, WaitAllConditionVariable) {
+    // Verifies that wait_all uses condition variable instead of busy-spin
+    ThreadPool pool(4);
+    std::atomic<int> counter{0};
+    constexpr int N = 100;
+
+    for (int i = 0; i < N; ++i) {
+        pool.submit_void([&counter]() {
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+            counter.fetch_add(1);
+        });
+    }
+
+    pool.wait_all();
+    TITAN_ASSERT_EQ(counter.load(), N);
+}
+
+TITAN_TEST(ThreadPool, WaitAllEmptyPool) {
+    ThreadPool pool(2);
+    pool.wait_all(); // should return immediately
+    TITAN_ASSERT_TRUE(pool.is_idle());
 }

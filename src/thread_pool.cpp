@@ -67,9 +67,8 @@ void ThreadPool::submit_void(std::function<void()> task) {
 }
 
 void ThreadPool::wait_all() {
-    while (pending_ > 0) {
-        std::this_thread::yield();
-    }
+    std::unique_lock<std::mutex> lock(global_mtx_);
+    done_cv_.wait(lock, [this] { return pending_.load() == 0; });
 }
 
 void ThreadPool::shutdown() {
@@ -146,7 +145,12 @@ void ThreadPool::worker_loop(size_t worker_id) {
                 // Task exceptions are captured by packaged_task
             }
             active_workers_.fetch_sub(1);
-            pending_.fetch_sub(1);
+            if (pending_.fetch_sub(1) == 1) {
+                {
+                    std::lock_guard<std::mutex> lk(global_mtx_);
+                }
+                done_cv_.notify_all();
+            }
         } else {
             worker_stats_[worker_id]->idle_cycles.fetch_add(1);
             std::unique_lock<std::mutex> lock(global_mtx_);

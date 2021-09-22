@@ -131,6 +131,16 @@ std::vector<TaskId> TaskGraph::predecessors(TaskId id) const {
     return result;
 }
 
+const std::unordered_map<TaskId, double>& TaskGraph::successors_raw(TaskId id) const {
+    ensure_node(id);
+    return nodes_.at(id).outgoing;
+}
+
+const std::unordered_set<TaskId>& TaskGraph::incoming_set(TaskId id) const {
+    ensure_node(id);
+    return nodes_.at(id).incoming;
+}
+
 size_t TaskGraph::in_degree(TaskId id) const {
     ensure_node(id);
     return nodes_.at(id).incoming.size();
@@ -444,12 +454,25 @@ TaskGraph TaskGraph::transitive_closure() const {
         result.add_node_with_id(id, data.label);
     }
 
-    for (auto& [id, _] : nodes_) {
-        auto desc = descendants(id);
-        for (TaskId d : desc) {
-            if (!result.has_edge(id, d)) {
-                result.add_edge(id, d);
+    // Reverse topological order: propagate reachability sets bottom-up
+    auto order = topological_sort();
+    std::unordered_map<TaskId, std::unordered_set<TaskId>> reachable;
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+        TaskId u = *it;
+        auto nit = nodes_.find(u);
+        if (nit == nodes_.end()) continue;
+        auto& reach_u = reachable[u];
+        for (auto& [v, _] : nit->second.outgoing) {
+            reach_u.insert(v);
+            for (TaskId r : reachable[v]) {
+                reach_u.insert(r);
             }
+        }
+    }
+
+    for (auto& [id, reach] : reachable) {
+        for (TaskId d : reach) {
+            result.add_edge(id, d);
         }
     }
     return result;
