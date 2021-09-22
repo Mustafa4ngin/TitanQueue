@@ -538,3 +538,79 @@ TITAN_TEST(Graph, EdgeToNonexistentThrows) {
     g.add_node_with_id(1, "A");
     TITAN_ASSERT_THROWS(g.add_edge(1, 999), TaskNotFoundError);
 }
+
+// --- Optimization validation tests ---
+
+TITAN_TEST(Graph, TopoSortInlineCycleDetect) {
+    // Verifies that topological_sort detects cycles via Kahn's output size
+    // rather than a redundant has_cycle() pre-check
+    TaskGraph g;
+    g.add_node_with_id(1, "A");
+    g.add_node_with_id(2, "B");
+    g.add_node_with_id(3, "C");
+    g.add_edge(1, 2);
+    g.add_edge(2, 3);
+    g.add_edge(3, 1); // cycle
+    TITAN_ASSERT_THROWS(g.topological_sort(), CycleError);
+}
+
+TITAN_TEST(Graph, TopoLevelsInlineCycleDetect) {
+    TaskGraph g;
+    g.add_node_with_id(1, "A");
+    g.add_node_with_id(2, "B");
+    g.add_edge(1, 2);
+    g.add_edge(2, 1);
+    TITAN_ASSERT_THROWS(g.topological_levels(), CycleError);
+}
+
+TITAN_TEST(Graph, IsAncestorEarlyTermination) {
+    // Large chain: is_ancestor should find target via early-exit BFS
+    TaskGraph g;
+    constexpr int N = 100;
+    for (int i = 1; i <= N; ++i) g.add_node_with_id(i, "");
+    for (int i = 1; i < N; ++i) g.add_edge(i, i + 1);
+
+    TITAN_ASSERT_TRUE(g.is_ancestor(1, N));
+    TITAN_ASSERT_TRUE(g.is_ancestor(1, 50));
+    TITAN_ASSERT_FALSE(g.is_ancestor(50, 1)); // reverse is not ancestor
+    TITAN_ASSERT_FALSE(g.is_ancestor(1, 1));  // self is not ancestor
+}
+
+TITAN_TEST(Graph, TransitiveReductionOptimized) {
+    // Diamond: A->B, A->C, B->D, C->D, A->D
+    // A->D is redundant (reachable through B and C)
+    TaskGraph g;
+    g.add_node_with_id(1, "A");
+    g.add_node_with_id(2, "B");
+    g.add_node_with_id(3, "C");
+    g.add_node_with_id(4, "D");
+    g.add_edge(1, 2);
+    g.add_edge(1, 3);
+    g.add_edge(2, 4);
+    g.add_edge(3, 4);
+    g.add_edge(1, 4); // redundant
+
+    auto reduced = g.transitive_reduction();
+    TITAN_ASSERT_EQ(reduced.edge_count(), 4u); // A->D removed
+    TITAN_ASSERT_FALSE(reduced.has_edge(1, 4));
+    TITAN_ASSERT_TRUE(reduced.has_edge(1, 2));
+    TITAN_ASSERT_TRUE(reduced.has_edge(1, 3));
+    TITAN_ASSERT_TRUE(reduced.has_edge(2, 4));
+    TITAN_ASSERT_TRUE(reduced.has_edge(3, 4));
+}
+
+TITAN_TEST(Graph, DepthWithCycle) {
+    TaskGraph g;
+    g.add_node_with_id(1, "A");
+    g.add_node_with_id(2, "B");
+    g.add_edge(1, 2);
+    g.add_edge(2, 1);
+    TITAN_ASSERT_EQ(g.depth(), 0u);
+}
+
+TITAN_TEST(Graph, DepthLinearChain) {
+    TaskGraph g;
+    for (int i = 1; i <= 5; ++i) g.add_node_with_id(i, "");
+    for (int i = 1; i < 5; ++i) g.add_edge(i, i + 1);
+    TITAN_ASSERT_EQ(g.depth(), 5u);
+}

@@ -221,6 +221,7 @@ void Scheduler::dispatch_ready_tasks() {
         dispatched_.fetch_add(1);
 
         pool_->submit_void([this, id]() {
+            TaskFunction work_fn;
             {
                 std::lock_guard<std::mutex> lock(mtx_);
                 auto it = tasks_.find(id);
@@ -230,15 +231,12 @@ void Scheduler::dispatch_ready_tasks() {
                     return;
                 }
                 it->second.mark_running();
+                work_fn = it->second.work;
             }
 
             try {
                 std::any result;
-                {
-                    std::lock_guard<std::mutex> lock(mtx_);
-                    auto& task = tasks_[id];
-                    if (task.work) result = task.work();
-                }
+                if (work_fn) result = work_fn();
 
                 {
                     std::lock_guard<std::mutex> lock(mtx_);

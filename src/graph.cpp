@@ -159,10 +159,8 @@ std::vector<TaskId> TaskGraph::leaves() const {
     return result;
 }
 
-// Kahn's algorithm
+// Kahn's algorithm — cycle detected inline (no redundant has_cycle() DFS)
 std::vector<TaskId> TaskGraph::topological_sort() const {
-    if (has_cycle()) throw CycleError("graph contains a cycle");
-
     std::unordered_map<TaskId, size_t> in_deg;
     for (auto& [id, data] : nodes_) {
         if (in_deg.find(id) == in_deg.end()) in_deg[id] = 0;
@@ -191,12 +189,14 @@ std::vector<TaskId> TaskGraph::topological_sort() const {
         }
     }
 
+    if (order.size() != nodes_.size()) {
+        throw CycleError("graph contains a cycle");
+    }
+
     return order;
 }
 
 std::vector<std::vector<TaskId>> TaskGraph::topological_levels() const {
-    if (has_cycle()) throw CycleError("graph contains a cycle");
-
     std::unordered_map<TaskId, size_t> in_deg;
     for (auto& [id, data] : nodes_) {
         if (in_deg.find(id) == in_deg.end()) in_deg[id] = 0;
@@ -224,6 +224,13 @@ std::vector<std::vector<TaskId>> TaskGraph::topological_levels() const {
         }
         std::sort(next_level.begin(), next_level.end());
         current_level = std::move(next_level);
+    }
+
+    // Inline cycle detection: count total nodes across all levels
+    size_t total = 0;
+    for (auto& lvl : levels) total += lvl.size();
+    if (total != nodes_.size()) {
+        throw CycleError("graph contains a cycle");
     }
 
     return levels;
@@ -394,42 +401,33 @@ double TaskGraph::critical_path_length(
 }
 
 TaskGraph TaskGraph::transitive_reduction() const {
-    if (has_cycle()) throw CycleError("transitive reduction requires acyclic graph");
+    // Inline cycle check via topological_sort (no redundant DFS)
+    auto order = topological_sort(); // throws CycleError if cyclic
 
     TaskGraph result;
     for (auto& [id, data] : nodes_) {
         result.add_node_with_id(id, data.label);
     }
 
+    // For each edge (from, to), check if 'to' is reachable from 'from'
+    // through other direct successors (single BFS per edge, early exit)
     for (auto& [from, data] : nodes_) {
         for (auto& [to, w] : data.outgoing) {
             bool redundant = false;
-            // Check if there's a path from -> to through some other node
+            std::unordered_set<TaskId> visited;
+            std::queue<TaskId> bfs;
             for (auto& [mid, _] : data.outgoing) {
-                if (mid == to) continue;
-                if (result.is_ancestor(mid, to)) {
-                    redundant = true;
-                    break;
-                }
+                if (mid != to) bfs.push(mid);
             }
-            if (!redundant) {
-                // Also check using transitive closure method
-                std::unordered_set<TaskId> reachable;
-                std::queue<TaskId> bfs;
-                for (auto& [mid, _] : data.outgoing) {
-                    if (mid != to) bfs.push(mid);
-                }
-                while (!bfs.empty()) {
-                    TaskId cur = bfs.front();
-                    bfs.pop();
-                    if (cur == to) { redundant = true; break; }
-                    if (reachable.count(cur)) continue;
-                    reachable.insert(cur);
-                    auto nit = nodes_.find(cur);
-                    if (nit != nodes_.end()) {
-                        for (auto& [succ, _] : nit->second.outgoing)
-                            bfs.push(succ);
-                    }
+            while (!bfs.empty()) {
+                TaskId cur = bfs.front();
+                bfs.pop();
+                if (cur == to) { redundant = true; break; }
+                if (!visited.insert(cur).second) continue;
+                auto nit = nodes_.find(cur);
+                if (nit != nodes_.end()) {
+                    for (auto& [succ, _] : nit->second.outgoing)
+                        bfs.push(succ);
                 }
             }
             if (!redundant) {
@@ -504,8 +502,23 @@ std::vector<TaskId> TaskGraph::descendants(TaskId id) const {
 bool TaskGraph::is_ancestor(TaskId ancestor, TaskId descendant) const {
     if (!has_node(ancestor) || !has_node(descendant)) return false;
     if (ancestor == descendant) return false;
-    auto desc = descendants(ancestor);
-    return std::find(desc.begin(), desc.end(), descendant) != desc.end();
+    // Early-termination BFS: stop as soon as target is found
+    std::unordered_set<TaskId> visited;
+    std::queue<TaskId> bfs;
+    auto it = nodes_.find(ancestor);
+    if (it == nodes_.end()) return false;
+    for (auto& [s, _] : it->second.outgoing) bfs.push(s);
+    while (!bfs.empty()) {
+        TaskId cur = bfs.front();
+        bfs.pop();
+        if (cur == descendant) return true;
+        if (!visited.insert(cur).second) continue;
+        auto nit = nodes_.find(cur);
+        if (nit != nodes_.end()) {
+            for (auto& [s, _] : nit->second.outgoing) bfs.push(s);
+        }
+    }
+    return false;
 }
 
 TaskGraph TaskGraph::subgraph(const std::vector<TaskId>& node_ids) const {
@@ -556,9 +569,12 @@ bool TaskGraph::is_dag() const {
 }
 
 size_t TaskGraph::depth() const {
-    if (has_cycle()) return 0;
-    auto levels = topological_levels();
-    return levels.size();
+    try {
+        auto levels = topological_levels();
+        return levels.size();
+    } catch (const CycleError&) {
+        return 0;
+    }
 }
 
 } // namespace titanqueue

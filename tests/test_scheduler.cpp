@@ -333,6 +333,31 @@ TITAN_TEST(Scheduler, WideDAG) {
     TITAN_ASSERT_EQ(count.load(), 21);
 }
 
+TITAN_TEST(Scheduler, ParallelExecutionNotSerialized) {
+    // Verifies that task work functions run outside the scheduler mutex,
+    // allowing genuine parallel execution in the thread pool.
+    Scheduler sched(4);
+    std::atomic<int> max_concurrent{0};
+    std::atomic<int> current{0};
+    constexpr int N = 8;
+
+    for (int i = 0; i < N; ++i) {
+        sched.add_task("p" + std::to_string(i), [&]() -> std::any {
+            int c = current.fetch_add(1) + 1;
+            int prev = max_concurrent.load();
+            while (c > prev && !max_concurrent.compare_exchange_weak(prev, c)) {}
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            current.fetch_sub(1);
+            return std::any{};
+        });
+    }
+
+    sched.execute();
+    // With 4 threads and 80ms sleep, if tasks run in parallel,
+    // max_concurrent should be > 1 (likely 4).
+    TITAN_ASSERT_GT(max_concurrent.load(), 1);
+}
+
 TITAN_TEST(Scheduler, TaskDescriptorBuild) {
     Scheduler sched(2);
     TaskDescriptor desc;
