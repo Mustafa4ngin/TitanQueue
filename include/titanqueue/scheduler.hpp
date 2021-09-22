@@ -104,6 +104,7 @@ private:
     std::atomic<size_t> dispatched_{0};
     std::atomic<bool> failed_{false};
     std::atomic<bool> executing_{false};
+    std::thread async_thread_;  // joinable thread for execute_async
 };
 
 } // namespace titanqueue

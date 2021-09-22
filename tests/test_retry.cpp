@@ -163,3 +163,22 @@ TITAN_TEST(Retry, TotalDelay) {
         engine.last_stats().total_delay).count();
     TITAN_ASSERT_GE(delay_ms, 8); // 2 delays of 5ms each (roughly)
 }
+
+TITAN_TEST(Retry, JitterUsesInternalRNG) {
+    // Verifies that ExponentialWithJitter uses the member RNG
+    // rather than creating a new std::random_device each call
+    auto policy = RetryPolicy::exponential_with_jitter(
+        5, std::chrono::milliseconds(100), 2.0);
+    RetryEngine engine(policy);
+
+    auto d1 = engine.compute_delay(0);
+    auto d2 = engine.compute_delay(0);
+    // Different calls should produce different jitter values (statistically)
+    // We just verify no crash and delays are within bounds
+    auto ms1 = std::chrono::duration_cast<std::chrono::milliseconds>(d1).count();
+    auto ms2 = std::chrono::duration_cast<std::chrono::milliseconds>(d2).count();
+    TITAN_ASSERT_GE(ms1, 0);
+    TITAN_ASSERT_LE(ms1, 100); // max is initial_ms for attempt 0
+    TITAN_ASSERT_GE(ms2, 0);
+    TITAN_ASSERT_LE(ms2, 100);
+}

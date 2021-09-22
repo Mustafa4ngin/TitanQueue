@@ -118,3 +118,14 @@ TITAN_TEST(JsonExporter, EscapeJson) {
     auto json = exp.export_graph(g);
     TITAN_ASSERT(json.find("\\\"world\\\"") != std::string::npos);
 }
+
+TITAN_TEST(JsonExporter, EscapeJsonSpecialChars) {
+    TaskGraph g;
+    g.add_node_with_id(1, "line1\nline2\ttab\\backslash\rreturn");
+    JsonExporter exp;
+    auto json = exp.export_graph(g);
+    TITAN_ASSERT(json.find("\\n") != std::string::npos);
+    TITAN_ASSERT(json.find("\\t") != std::string::npos);
+    TITAN_ASSERT(json.find("\\\\") != std::string::npos);
+    TITAN_ASSERT(json.find("\\r") != std::string::npos);
+}

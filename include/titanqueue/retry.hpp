@@ -65,7 +65,7 @@ public:
     template <typename F>
     auto execute(F&& fn) -> decltype(fn());
 
-    Duration compute_delay(int attempt) const;
+    Duration compute_delay(int attempt);
 
     struct RetryStats {
         int total_attempts = 0;

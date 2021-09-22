@@ -5,7 +5,7 @@ namespace titanqueue {
 RetryEngine::RetryEngine(const RetryPolicy& policy)
     : policy_(policy), rng_(std::random_device{}()) {}
 
-Duration RetryEngine::compute_delay(int attempt) const {
+Duration RetryEngine::compute_delay(int attempt) {
     using namespace std::chrono;
     auto initial_ms = duration_cast<milliseconds>(policy_.initial_delay).count();
     auto max_ms = duration_cast<milliseconds>(policy_.max_delay).count();
@@ -26,9 +26,8 @@ Duration RetryEngine::compute_delay(int attempt) const {
 
         case BackoffStrategy::ExponentialWithJitter: {
             double base = initial_ms * std::pow(policy_.multiplier, attempt);
-            std::mt19937 local_rng(std::random_device{}());
             std::uniform_real_distribution<double> dist(0.0, base);
-            delay_ms = dist(local_rng);
+            delay_ms = dist(rng_);
             break;
         }
 

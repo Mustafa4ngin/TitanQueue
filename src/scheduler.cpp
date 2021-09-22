@@ -13,6 +13,7 @@ Scheduler::Scheduler(size_t num_threads) {
 
 Scheduler::~Scheduler() {
     if (pool_) pool_->shutdown();
+    if (async_thread_.joinable()) async_thread_.join();
 }
 
 TaskId Scheduler::add_task(const std::string& name, TaskFunction work,
@@ -94,7 +95,11 @@ void Scheduler::execute() {
 }
 
 void Scheduler::execute_async(std::function<void(bool)> on_complete) {
-    std::thread([this, on_complete = std::move(on_complete)]() {
+    // Use a joinable thread stored as member to avoid dangling this pointer
+    // when scheduler is destroyed while async execution is in progress.
+    // For simplicity, we join any prior async thread and launch a new one.
+    if (async_thread_.joinable()) async_thread_.join();
+    async_thread_ = std::thread([this, on_complete = std::move(on_complete)]() {
         bool success = true;
         try {
             execute();
@@ -102,7 +107,7 @@ void Scheduler::execute_async(std::function<void(bool)> on_complete) {
             success = false;
         }
         if (on_complete) on_complete(success && !has_failures());
-    }).detach();
+    });
 }
 
 TaskState Scheduler::task_state(TaskId id) const {

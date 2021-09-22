@@ -72,6 +72,7 @@ public:
 
 private:
     std::atomic_flag flag_ = ATOMIC_FLAG_INIT;
+    std::atomic<bool> locked_{false};  // non-destructive query flag
 };
 
 } // namespace titanqueue

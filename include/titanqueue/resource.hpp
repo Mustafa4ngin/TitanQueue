@@ -90,7 +90,7 @@ public:
 
 private:
     ResourceLimiter& limiter_;
-    std::string resource_;
+    const std::string& resource_;  // ref instead of copy — limiter outlives guard
 };
 
 } // namespace titanqueue

@@ -237,18 +237,19 @@ std::string JsonExporter::export_timings(const ExecutionMonitor& monitor) const 
 }
 
 std::string JsonExporter::escape_json(const std::string& s) {
-    std::ostringstream ss;
+    std::string result;
+    result.reserve(s.size() + s.size() / 8);
     for (char c : s) {
         switch (c) {
-            case '"':  ss << "\\\""; break;
-            case '\\': ss << "\\\\"; break;
-            case '\n': ss << "\\n"; break;
-            case '\t': ss << "\\t"; break;
-            case '\r': ss << "\\r"; break;
-            default:   ss << c; break;
+            case '"':  result += "\\\""; break;
+            case '\\': result += "\\\\"; break;
+            case '\n': result += "\\n"; break;
+            case '\t': result += "\\t"; break;
+            case '\r': result += "\\r"; break;
+            default:   result += c; break;
         }
     }
-    return ss.str();
+    return result;
 }
 
 } // namespace titanqueue

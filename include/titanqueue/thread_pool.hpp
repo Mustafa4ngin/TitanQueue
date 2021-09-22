@@ -9,6 +9,7 @@
 #include <functional>
 #include <future>
 #include <random>
+#include <tuple>
 
 namespace titanqueue {
 
@@ -91,7 +92,10 @@ auto ThreadPool::submit(F&& f, Args&&... args)
 {
     using RetType = typename std::invoke_result<F, Args...>::type;
     auto task = std::make_shared<std::packaged_task<RetType()>>(
-        std::bind(std::forward<F>(f), std::forward<Args>(args)...));
+        [fn = std::forward<F>(f),
+         tup = std::make_tuple(std::forward<Args>(args)...)]() mutable -> RetType {
+            return std::apply(std::move(fn), std::move(tup));
+        });
     auto future = task->get_future();
 
     ++pending_;

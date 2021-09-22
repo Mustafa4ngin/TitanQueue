@@ -183,3 +183,27 @@ TITAN_TEST(SpinLock, ConcurrentAccess) {
     for (auto& t : threads) t.join();
     TITAN_ASSERT_EQ(counter, 400);
 }
+
+TITAN_TEST(SpinLock, IsLockedNonDestructive) {
+    SpinLock sl;
+    TITAN_ASSERT_FALSE(sl.is_locked());
+
+    sl.lock();
+    TITAN_ASSERT_TRUE(sl.is_locked());
+    // Multiple is_locked calls should not affect state
+    TITAN_ASSERT_TRUE(sl.is_locked());
+    TITAN_ASSERT_TRUE(sl.is_locked());
+
+    sl.unlock();
+    TITAN_ASSERT_FALSE(sl.is_locked());
+}
+
+TITAN_TEST(SpinLock, TryLockSetsIsLocked) {
+    SpinLock sl;
+    TITAN_ASSERT_FALSE(sl.is_locked());
+    bool got = sl.try_lock();
+    TITAN_ASSERT_TRUE(got);
+    TITAN_ASSERT_TRUE(sl.is_locked());
+    sl.unlock();
+    TITAN_ASSERT_FALSE(sl.is_locked());
+}
