@@ -114,6 +114,8 @@ const WorkerStats& ThreadPool::worker_stats(size_t idx) const {
 void ThreadPool::worker_loop(size_t worker_id) {
     std::mt19937 rng(static_cast<unsigned>(worker_id * 7919 + 1));
 
+    uint64_t local_idle = 0;
+
     while (running_) {
         std::function<void()> task;
 
@@ -137,6 +139,11 @@ void ThreadPool::worker_loop(size_t worker_id) {
         }
 
         if (task) {
+            // Flush local idle counter before executing
+            if (local_idle > 0) {
+                worker_stats_[worker_id]->idle_cycles.fetch_add(local_idle);
+                local_idle = 0;
+            }
             active_workers_.fetch_add(1);
             worker_stats_[worker_id]->tasks_executed.fetch_add(1);
             try {
@@ -152,13 +159,18 @@ void ThreadPool::worker_loop(size_t worker_id) {
                 done_cv_.notify_all();
             }
         } else {
-            worker_stats_[worker_id]->idle_cycles.fetch_add(1);
+            ++local_idle;
             std::unique_lock<std::mutex> lock(global_mtx_);
             cv_.wait_for(lock, std::chrono::milliseconds(1), [this, worker_id] {
                 return !running_ || !queues_[worker_id]->empty() ||
                        !global_queue_.empty();
             });
         }
+    }
+
+    // Flush remaining idle count on shutdown
+    if (local_idle > 0) {
+        worker_stats_[worker_id]->idle_cycles.fetch_add(local_idle);
     }
 }
 

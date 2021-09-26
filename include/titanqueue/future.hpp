@@ -246,43 +246,51 @@ inline TitanFuture<void> TitanPromise<void>::get_future() const {
 // Combinators
 template <typename T>
 TitanFuture<std::vector<T>> when_all(std::vector<TitanFuture<T>>& futures) {
-    auto promise = std::make_shared<TitanPromise<std::vector<T>>>();
-    auto counter = std::make_shared<std::atomic<size_t>>(futures.size());
-    auto results = std::make_shared<std::vector<T>>(futures.size());
-    auto has_error = std::make_shared<std::atomic<bool>>(false);
-    auto error_msg = std::make_shared<std::string>();
-    auto err_mtx = std::make_shared<std::mutex>();
+    // Single shared struct instead of 5 separate shared_ptr allocations
+    struct WhenAllState {
+        TitanPromise<std::vector<T>> promise;
+        std::atomic<size_t> counter;
+        std::vector<T> results;
+        std::atomic<bool> has_error{false};
+        std::string error_msg;
+        std::mutex mtx;
+
+        explicit WhenAllState(size_t n) : counter(n), results(n) {}
+    };
 
     if (futures.empty()) {
-        promise->set_value({});
-        return promise->get_future();
+        TitanPromise<std::vector<T>> p;
+        p.set_value({});
+        return p.get_future();
     }
+
+    auto state_ptr = std::make_shared<WhenAllState>(futures.size());
+    auto future = state_ptr->promise.get_future();
 
     for (size_t i = 0; i < futures.size(); ++i) {
         futures[i].shared_state()->add_callback(
-            [promise, counter, results, has_error, error_msg, err_mtx, i,
-             state = futures[i].shared_state()]() {
-                if (state->state() == FutureState::Rejected) {
+            [state_ptr, i, fstate = futures[i].shared_state()]() {
+                if (fstate->state() == FutureState::Rejected) {
                     bool expected = false;
-                    if (has_error->compare_exchange_strong(expected, true)) {
-                        std::lock_guard<std::mutex> lock(*err_mtx);
-                        *error_msg = state->error();
+                    if (state_ptr->has_error.compare_exchange_strong(expected, true)) {
+                        std::lock_guard<std::mutex> lock(state_ptr->mtx);
+                        state_ptr->error_msg = fstate->error();
                     }
                 } else {
-                    (*results)[i] = std::any_cast<T>(state->value());
+                    state_ptr->results[i] = std::any_cast<T>(fstate->value());
                 }
-                if (counter->fetch_sub(1) == 1) {
-                    if (has_error->load()) {
-                        std::lock_guard<std::mutex> lock(*err_mtx);
-                        promise->set_error(*error_msg);
+                if (state_ptr->counter.fetch_sub(1) == 1) {
+                    if (state_ptr->has_error.load()) {
+                        std::lock_guard<std::mutex> lock(state_ptr->mtx);
+                        state_ptr->promise.set_error(state_ptr->error_msg);
                     } else {
-                        promise->set_value(std::move(*results));
+                        state_ptr->promise.set_value(std::move(state_ptr->results));
                     }
                 }
             });
     }
 
-    return promise->get_future();
+    return future;
 }
 
 template <typename T>
