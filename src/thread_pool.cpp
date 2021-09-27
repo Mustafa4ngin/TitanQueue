@@ -8,6 +8,7 @@ namespace titanqueue {
 void WorkStealingDeque::push_bottom(std::function<void()> task) {
     std::lock_guard<std::mutex> lock(mtx_);
     deque_.push_back(std::move(task));
+    size_hint_.store(deque_.size(), std::memory_order_relaxed);
 }
 
 std::function<void()> WorkStealingDeque::pop_bottom() {
@@ -15,14 +16,18 @@ std::function<void()> WorkStealingDeque::pop_bottom() {
     if (deque_.empty()) return nullptr;
     auto task = std::move(deque_.back());
     deque_.pop_back();
+    size_hint_.store(deque_.size(), std::memory_order_relaxed);
     return task;
 }
 
 std::function<void()> WorkStealingDeque::steal() {
+    // Fast path: skip lock if queue is likely empty
+    if (size_hint_.load(std::memory_order_relaxed) == 0) return nullptr;
     std::lock_guard<std::mutex> lock(mtx_);
     if (deque_.empty()) return nullptr;
     auto task = std::move(deque_.front());
     deque_.pop_front();
+    size_hint_.store(deque_.size(), std::memory_order_relaxed);
     return task;
 }
 
@@ -34,6 +39,10 @@ size_t WorkStealingDeque::size() const {
 bool WorkStealingDeque::empty() const {
     std::lock_guard<std::mutex> lock(mtx_);
     return deque_.empty();
+}
+
+bool WorkStealingDeque::likely_empty() const {
+    return size_hint_.load(std::memory_order_relaxed) == 0;
 }
 
 // --- ThreadPool ---

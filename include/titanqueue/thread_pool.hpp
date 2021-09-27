@@ -20,10 +20,12 @@ public:
     std::function<void()> steal();
     size_t size() const;
     bool empty() const;
+    bool likely_empty() const;  // lock-free hint for steal avoidance
 
 private:
     mutable std::mutex mtx_;
     std::deque<std::function<void()>> deque_;
+    std::atomic<size_t> size_hint_{0};  // approximate size to avoid lock on empty
 };
 
 struct WorkerStats {
