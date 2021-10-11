@@ -73,11 +73,19 @@ void Scheduler::execute() {
 
     pool_ = std::make_unique<ThreadPool>(threads);
 
+    // Start watchdog if any task has a timeout configured
+    bool need_watchdog = false;
     for (auto& [id, task] : tasks_) {
         task.state = TaskState::Pending;
         task.retry_count = 0;
         task.error_message.clear();
         task.result = std::any{};
+        if (task.has_timeout()) need_watchdog = true;
+    }
+
+    if (need_watchdog) {
+        watchdog_ = std::make_unique<TimeoutWatchdog>();
+        watchdog_->start();
     }
 
     dispatch_ready_tasks();
@@ -89,6 +97,10 @@ void Scheduler::execute() {
         });
     }
 
+    if (watchdog_) {
+        watchdog_->stop();
+        watchdog_.reset();
+    }
     pool_->shutdown();
     pool_.reset();
     executing_ = false;
@@ -227,6 +239,7 @@ void Scheduler::dispatch_task_locked(TaskId id) {
 
     pool_->submit_void([this, id]() {
         TaskFunction work_fn;
+        std::optional<Duration> task_timeout;
         {
             std::lock_guard<std::mutex> lock(mtx_);
             auto it = tasks_.find(id);
@@ -237,21 +250,50 @@ void Scheduler::dispatch_task_locked(TaskId id) {
             }
             it->second.mark_running();
             work_fn = it->second.work;
+            task_timeout = it->second.timeout;
+        }
+
+        // Register with watchdog for timeout enforcement
+        if (task_timeout && watchdog_) {
+            auto deadline = Clock::now() + *task_timeout;
+            watchdog_->watch(id, deadline, [this](TaskId tid) {
+                {
+                    std::lock_guard<std::mutex> lock(mtx_);
+                    auto it = tasks_.find(tid);
+                    if (it != tasks_.end() && it->second.state == TaskState::Running) {
+                        it->second.mark_failed("Task timed out");
+                    }
+                }
+                on_task_failed(tid);
+            });
         }
 
         try {
             std::any result;
             if (work_fn) result = work_fn();
 
+            // Unregister from watchdog on success
+            if (watchdog_) watchdog_->unwatch(id);
+
             {
                 std::lock_guard<std::mutex> lock(mtx_);
-                tasks_[id].mark_completed(std::move(result));
+                // Check if watchdog already marked it failed
+                if (tasks_[id].state == TaskState::Running) {
+                    tasks_[id].mark_completed(std::move(result));
+                } else {
+                    return; // already handled by watchdog
+                }
             }
             on_task_complete(id);
         } catch (const std::exception& e) {
+            if (watchdog_) watchdog_->unwatch(id);
             {
                 std::lock_guard<std::mutex> lock(mtx_);
-                tasks_[id].mark_failed(e.what());
+                if (tasks_[id].state == TaskState::Running) {
+                    tasks_[id].mark_failed(e.what());
+                } else {
+                    return;
+                }
             }
             on_task_failed(id);
         }

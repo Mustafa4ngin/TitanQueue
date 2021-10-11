@@ -16,3 +16,4 @@
 #include "pipeline.hpp"
 #include "exporter.hpp"
 #include "barrier.hpp"
+#include "watchdog.hpp"

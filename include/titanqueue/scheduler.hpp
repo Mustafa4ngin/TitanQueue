@@ -3,6 +3,7 @@
 #include "graph.hpp"
 #include "thread_pool.hpp"
 #include "task.hpp"
+#include "watchdog.hpp"
 #include <unordered_map>
 #include <mutex>
 #include <condition_variable>
@@ -105,6 +106,7 @@ private:
     std::atomic<bool> failed_{false};
     std::atomic<bool> executing_{false};
     std::thread async_thread_;  // joinable thread for execute_async
+    std::unique_ptr<TimeoutWatchdog> watchdog_;
 };
 
 } // namespace titanqueue
