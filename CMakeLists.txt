@@ -25,6 +25,7 @@ set(TITAN_SOURCES
     src/barrier.cpp
     src/future.cpp
     src/watchdog.cpp
+    src/cancellation.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -54,6 +55,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_exporter.cpp
         tests/test_barrier.cpp
         tests/test_watchdog.cpp
+        tests/test_cancellation.cpp
         tests/test_integration.cpp
     )
 

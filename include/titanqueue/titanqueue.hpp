@@ -17,3 +17,4 @@
 #include "exporter.hpp"
 #include "barrier.hpp"
 #include "watchdog.hpp"
+#include "cancellation.hpp"
