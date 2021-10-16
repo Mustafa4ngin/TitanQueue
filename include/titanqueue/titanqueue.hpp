@@ -19,3 +19,4 @@
 #include "watchdog.hpp"
 #include "cancellation.hpp"
 #include "rate_limiter.hpp"
+#include "circuit_breaker.hpp"

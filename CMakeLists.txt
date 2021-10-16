@@ -27,6 +27,7 @@ set(TITAN_SOURCES
     src/watchdog.cpp
     src/cancellation.cpp
     src/rate_limiter.cpp
+    src/circuit_breaker.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -58,6 +59,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_watchdog.cpp
         tests/test_cancellation.cpp
         tests/test_rate_limiter.cpp
+        tests/test_circuit_breaker.cpp
         tests/test_integration.cpp
     )
 
