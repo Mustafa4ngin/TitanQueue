@@ -28,6 +28,7 @@ set(TITAN_SOURCES
     src/cancellation.cpp
     src/rate_limiter.cpp
     src/circuit_breaker.cpp
+    src/hooks.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -60,6 +61,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_cancellation.cpp
         tests/test_rate_limiter.cpp
         tests/test_circuit_breaker.cpp
+        tests/test_hooks.cpp
         tests/test_integration.cpp
     )
 
