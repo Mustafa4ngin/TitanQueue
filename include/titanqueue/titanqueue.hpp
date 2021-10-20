@@ -22,3 +22,4 @@
 #include "circuit_breaker.hpp"
 #include "hooks.hpp"
 #include "task_group.hpp"
+#include "histogram.hpp"
