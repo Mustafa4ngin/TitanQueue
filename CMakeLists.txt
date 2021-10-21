@@ -66,6 +66,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_hooks.cpp
         tests/test_task_group.cpp
         tests/test_histogram.cpp
+        tests/test_backpressure.cpp
         tests/test_integration.cpp
     )
 
