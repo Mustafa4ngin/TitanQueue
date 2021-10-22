@@ -31,6 +31,7 @@ set(TITAN_SOURCES
     src/hooks.cpp
     src/task_group.cpp
     src/histogram.cpp
+    src/cron.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -67,6 +68,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_task_group.cpp
         tests/test_histogram.cpp
         tests/test_backpressure.cpp
+        tests/test_cron.cpp
         tests/test_integration.cpp
     )
 
