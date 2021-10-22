@@ -25,3 +25,4 @@
 #include "histogram.hpp"
 #include "backpressure.hpp"
 #include "cron.hpp"
+#include "deadlock_detector.hpp"
