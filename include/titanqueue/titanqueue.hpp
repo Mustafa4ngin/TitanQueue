@@ -26,3 +26,4 @@
 #include "backpressure.hpp"
 #include "cron.hpp"
 #include "deadlock_detector.hpp"
+#include "serializer.hpp"

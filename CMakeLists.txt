@@ -33,6 +33,7 @@ set(TITAN_SOURCES
     src/histogram.cpp
     src/cron.cpp
     src/deadlock_detector.cpp
+    src/serializer.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -71,6 +72,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_backpressure.cpp
         tests/test_cron.cpp
         tests/test_deadlock_detector.cpp
+        tests/test_serializer.cpp
         tests/test_integration.cpp
     )
 
