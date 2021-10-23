@@ -35,6 +35,7 @@ set(TITAN_SOURCES
     src/deadlock_detector.cpp
     src/serializer.cpp
     src/priority_aging.cpp
+    src/drain.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -75,6 +76,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_deadlock_detector.cpp
         tests/test_serializer.cpp
         tests/test_priority_aging.cpp
+        tests/test_drain.cpp
         tests/test_integration.cpp
     )
 
