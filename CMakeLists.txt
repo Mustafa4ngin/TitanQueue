@@ -36,6 +36,7 @@ set(TITAN_SOURCES
     src/serializer.cpp
     src/priority_aging.cpp
     src/drain.cpp
+    src/metrics.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -77,6 +78,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_serializer.cpp
         tests/test_priority_aging.cpp
         tests/test_drain.cpp
+        tests/test_metrics.cpp
         tests/test_integration.cpp
     )
 
