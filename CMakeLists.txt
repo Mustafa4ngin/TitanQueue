@@ -37,6 +37,7 @@ set(TITAN_SOURCES
     src/priority_aging.cpp
     src/drain.cpp
     src/metrics.cpp
+    src/bulkhead.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -79,6 +80,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_priority_aging.cpp
         tests/test_drain.cpp
         tests/test_metrics.cpp
+        tests/test_bulkhead.cpp
         tests/test_integration.cpp
     )
 
