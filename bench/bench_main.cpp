@@ -4,6 +4,18 @@
 #include <titanqueue/priority_queue.hpp>
 #include <titanqueue/cache.hpp>
 #include <titanqueue/barrier.hpp>
+#include <titanqueue/rate_limiter.hpp>
+#include <titanqueue/circuit_breaker.hpp>
+#include <titanqueue/histogram.hpp>
+#include <titanqueue/backpressure.hpp>
+#include <titanqueue/cron.hpp>
+#include <titanqueue/metrics.hpp>
+#include <titanqueue/affinity.hpp>
+#include <titanqueue/timeline.hpp>
+#include <titanqueue/health.hpp>
+#include <titanqueue/hooks.hpp>
+#include <titanqueue/drain.hpp>
+#include <titanqueue/bulkhead.hpp>
 #include <iostream>
 #include <chrono>
 #include <vector>
@@ -30,7 +42,7 @@ BenchResult benchmark(const std::string& name, uint64_t ops, F&& fn) {
 }
 
 void print_result(const BenchResult& r) {
-    std::cout << std::left << std::setw(40) << r.name
+    std::cout << std::left << std::setw(45) << r.name
               << std::right << std::setw(10) << std::fixed << std::setprecision(2)
               << r.total_ms << " ms"
               << std::setw(15) << static_cast<uint64_t>(r.ops_per_sec) << " ops/s"
@@ -38,14 +50,15 @@ void print_result(const BenchResult& r) {
 }
 
 int main() {
+    int bench_count = 0;
     std::cout << "========================================\n";
-    std::cout << " TitanQueue Benchmarks\n";
+    std::cout << " TitanQueue Benchmarks (Expanded)\n";
     std::cout << "========================================\n\n";
 
     // Bench 1: ThreadPool throughput
     {
         constexpr int N = 10000;
-        auto r = benchmark("ThreadPool submit+wait (" + std::to_string(N) + " tasks)", N, [&] {
+        auto r = benchmark("ThreadPool submit+wait (" + std::to_string(N) + ")", N, [&] {
             ThreadPool pool(4);
             std::atomic<int> counter{0};
             for (int i = 0; i < N; ++i) {
@@ -53,7 +66,7 @@ int main() {
             }
             pool.wait_all();
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
     // Bench 2: Graph topological sort
@@ -69,7 +82,7 @@ int main() {
                 (void)order;
             }
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
     // Bench 3: Graph topological levels
@@ -86,7 +99,7 @@ int main() {
                 (void)levels;
             }
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
     // Bench 4: Priority Queue operations
@@ -99,7 +112,7 @@ int main() {
             }
             while (!pq.empty()) pq.pop();
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
     // Bench 5: Cache put+get
@@ -114,13 +127,13 @@ int main() {
                 cache.get(static_cast<TaskId>(i + 1));
             }
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
     // Bench 6: Scheduler with linear DAG
     {
         constexpr int N = 200;
-        auto r = benchmark("Scheduler linear DAG (" + std::to_string(N) + " tasks)", N, [&] {
+        auto r = benchmark("Scheduler linear DAG (" + std::to_string(N) + ")", N, [&] {
             Scheduler sched(4);
             std::vector<TaskId> ids;
             for (int i = 0; i < N; ++i) {
@@ -132,13 +145,13 @@ int main() {
             }
             sched.execute();
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
-    // Bench 7: Scheduler with wide DAG (max parallelism)
+    // Bench 7: Scheduler wide DAG
     {
         constexpr int N = 500;
-        auto r = benchmark("Scheduler wide DAG (" + std::to_string(N) + " parallel tasks)", N, [&] {
+        auto r = benchmark("Scheduler wide DAG (" + std::to_string(N) + ")", N, [&] {
             Scheduler sched(4);
             for (int i = 0; i < N; ++i) {
                 sched.add_task("t" + std::to_string(i),
@@ -146,13 +159,82 @@ int main() {
             }
             sched.execute();
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
-    // Bench 8: SpinLock contention
+    // Bench 8: TokenBucketLimiter throughput
+    {
+        constexpr int N = 50000;
+        auto r = benchmark("TokenBucket try_acquire (" + std::to_string(N) + ")", N, [&] {
+            TokenBucketLimiter limiter(static_cast<double>(N), static_cast<double>(N));
+            for (int i = 0; i < N; ++i) {
+                limiter.try_acquire();
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 9: CircuitBreaker overhead (closed state)
+    {
+        constexpr int N = 50000;
+        auto r = benchmark("CircuitBreaker exec (closed, " + std::to_string(N) + ")", N, [&] {
+            CircuitBreaker cb("bench");
+            for (int i = 0; i < N; ++i) {
+                cb.execute([&]() { return i; });
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 10: Histogram record
     {
         constexpr int N = 100000;
-        auto r = benchmark("SpinLock contended (" + std::to_string(N) + " locks)", N, [&] {
+        auto r = benchmark("Histogram record (" + std::to_string(N) + ")", N, [&] {
+            Histogram hist(0, 1000, 100);
+            for (int i = 0; i < N; ++i) {
+                hist.record(static_cast<double>(i % 1000));
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 11: BoundedQueue throughput (single-threaded)
+    {
+        constexpr int N = 50000;
+        auto r = benchmark("BoundedQueue push+pop (" + std::to_string(N) + ")", N * 2, [&] {
+            BoundedQueue<int> q(N);
+            for (int i = 0; i < N; ++i) {
+                q.push(i);
+            }
+            for (int i = 0; i < N; ++i) {
+                int v;
+                q.try_pop(v);
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 12: CronScheduler overhead (schedule+remove)
+    {
+        constexpr int N = 1000;
+        auto r = benchmark("CronScheduler schedule+remove (" + std::to_string(N) + ")", N * 2, [&] {
+            CronScheduler cron;
+            std::vector<uint64_t> ids;
+            for (int i = 0; i < N; ++i) {
+                ids.push_back(cron.schedule("j" + std::to_string(i),
+                    std::chrono::seconds(60), []{} ));
+            }
+            for (auto id : ids) {
+                cron.remove(id);
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 13: SpinLock contention
+    {
+        constexpr int N = 100000;
+        auto r = benchmark("SpinLock contended (" + std::to_string(N) + ")", N, [&] {
             SpinLock sl;
             int counter = 0;
             ThreadPool pool(4);
@@ -165,23 +247,76 @@ int main() {
             }
             pool.wait_all();
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
-    // Bench 9: CountdownLatch
+    // Bench 14: MetricsCollector increment
     {
-        auto r = benchmark("CountdownLatch (1000 countdowns)", 1000, [&] {
-            CountdownLatch latch(1000);
-            ThreadPool pool(4);
-            for (int i = 0; i < 1000; ++i) {
-                pool.submit_void([&latch]() { latch.count_down(); });
+        constexpr int N = 100000;
+        auto r = benchmark("MetricsCollector increment (" + std::to_string(N) + ")", N, [&] {
+            auto& mc = MetricsCollector::instance();
+            mc.reset();
+            for (int i = 0; i < N; ++i) {
+                mc.increment("bench.counter");
             }
-            latch.wait();
         });
-        print_result(r);
+        print_result(r); ++bench_count;
     }
 
-    // Bench 10: Graph SCC
+    // Bench 15: AffinityPolicy selection
+    {
+        constexpr int N = 50000;
+        auto r = benchmark("AffinityPolicy RoundRobin (" + std::to_string(N) + ")", N, [&] {
+            AffinityPolicy policy(AffinityStrategy::RoundRobin, 8);
+            for (int i = 0; i < N; ++i) {
+                policy.select_worker(static_cast<TaskId>(i + 1), 8);
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 16: Timeline record
+    {
+        constexpr int N = 50000;
+        auto r = benchmark("Timeline record (" + std::to_string(N) + ")", N, [&] {
+            Timeline tl;
+            for (int i = 0; i < N; ++i) {
+                tl.record(static_cast<TaskId>(i + 1), EventType::Enqueue);
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 17: HealthChecker evaluate
+    {
+        constexpr int N = 10000;
+        auto r = benchmark("HealthChecker evaluate (" + std::to_string(N) + ")", N, [&] {
+            HealthChecker checker;
+            HealthChecker::SystemMetrics metrics{50, 100, 5, 30.0, 50.0, 2, 4};
+            for (int i = 0; i < N; ++i) {
+                auto results = checker.evaluate(metrics);
+                (void)results;
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 18: HookRegistry fire
+    {
+        constexpr int N = 50000;
+        auto r = benchmark("HookRegistry fire (" + std::to_string(N) + ")", N, [&] {
+            HookRegistry registry;
+            int counter = 0;
+            registry.on(HookEvent::AfterExecute, [&](const HookContext&) { ++counter; });
+            HookContext ctx;
+            for (int i = 0; i < N; ++i) {
+                registry.fire(HookEvent::AfterExecute, ctx);
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 19: Graph SCC
     {
         constexpr int N = 200;
         TaskGraph g;
@@ -194,11 +329,51 @@ int main() {
                 (void)sccs;
             }
         });
-        print_result(r);
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 20: CountdownLatch
+    {
+        auto r = benchmark("CountdownLatch (1000 countdowns)", 1000, [&] {
+            CountdownLatch latch(1000);
+            ThreadPool pool(4);
+            for (int i = 0; i < 1000; ++i) {
+                pool.submit_void([&latch]() { latch.count_down(); });
+            }
+            latch.wait();
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 21: DrainController lifecycle
+    {
+        constexpr int N = 10000;
+        auto r = benchmark("DrainController lifecycle (" + std::to_string(N) + ")", N * 2, [&] {
+            DrainController dc;
+            for (int i = 0; i < N; ++i) {
+                dc.task_started();
+                dc.task_finished();
+            }
+        });
+        print_result(r); ++bench_count;
+    }
+
+    // Bench 22: Bulkhead acquire/release
+    {
+        constexpr int N = 50000;
+        auto r = benchmark("Bulkhead acquire+release (" + std::to_string(N) + ")", N * 2, [&] {
+            Bulkhead bh;
+            bh.create_partition("work", 100);
+            for (int i = 0; i < N; ++i) {
+                bh.acquire("work");
+                bh.release("work");
+            }
+        });
+        print_result(r); ++bench_count;
     }
 
     std::cout << "\n========================================\n";
-    std::cout << " Benchmarks complete\n";
+    std::cout << " " << bench_count << " benchmarks complete\n";
     std::cout << "========================================\n";
 
     return 0;
