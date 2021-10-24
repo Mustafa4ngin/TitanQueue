@@ -32,3 +32,4 @@
 #include "metrics.hpp"
 #include "bulkhead.hpp"
 #include "retry_budget.hpp"
+#include "affinity.hpp"
