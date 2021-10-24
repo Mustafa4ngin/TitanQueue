@@ -40,6 +40,7 @@ set(TITAN_SOURCES
     src/bulkhead.cpp
     src/retry_budget.cpp
     src/affinity.cpp
+    src/timeline.cpp
 )
 
 add_library(titanqueue STATIC ${TITAN_SOURCES})
@@ -86,6 +87,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_retry_budget.cpp
         tests/test_integration.cpp
         tests/test_affinity.cpp
+        tests/test_timeline.cpp
     )
 
     add_executable(titan_tests ${TITAN_TEST_SOURCES})
