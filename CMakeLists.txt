@@ -90,6 +90,7 @@ if(TITAN_BUILD_TESTS)
         tests/test_affinity.cpp
         tests/test_timeline.cpp
         tests/test_health.cpp
+        tests/test_stress.cpp
     )
 
     add_executable(titan_tests ${TITAN_TEST_SOURCES})
