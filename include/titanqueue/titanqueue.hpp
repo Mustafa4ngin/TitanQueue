@@ -34,3 +34,4 @@
 #include "retry_budget.hpp"
 #include "affinity.hpp"
 #include "timeline.hpp"
+#include "health.hpp"
