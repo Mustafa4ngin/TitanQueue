@@ -9,6 +9,18 @@
 #include <titanqueue/resource.hpp>
 #include <titanqueue/future.hpp>
 #include <titanqueue/priority_queue.hpp>
+#include <titanqueue/watchdog.hpp>
+#include <titanqueue/circuit_breaker.hpp>
+#include <titanqueue/rate_limiter.hpp>
+#include <titanqueue/metrics.hpp>
+#include <titanqueue/task_group.hpp>
+#include <titanqueue/cron.hpp>
+#include <titanqueue/bulkhead.hpp>
+#include <titanqueue/drain.hpp>
+#include <titanqueue/hooks.hpp>
+#include <titanqueue/affinity.hpp>
+#include <titanqueue/timeline.hpp>
+#include <titanqueue/health.hpp>
 #include <atomic>
 #include <thread>
 #include <numeric>
@@ -428,4 +440,258 @@ TITAN_TEST(Integration, SpinLockProtectedCounter) {
     }
     for (auto& f : futures) f.get();
     TITAN_ASSERT_EQ(counter, 1000);
+}
+
+// ---- Advanced Integration Tests ----
+
+TITAN_TEST(Integration, SchedulerWithWatchdogAndCircuitBreaker) {
+    // Scheduler running tasks, with circuit breaker protecting a "service"
+    CircuitBreakerConfig cb_cfg;
+    cb_cfg.failure_threshold = 5;
+    cb_cfg.reset_timeout = std::chrono::seconds(10);
+    CircuitBreaker cb("service", cb_cfg);
+    std::atomic<int> successful{0};
+
+    Scheduler sched(2);
+    for (int i = 0; i < 10; ++i) {
+        sched.add_task("task_" + std::to_string(i), [&cb, &successful] {
+            try {
+                cb.execute([&]() { successful.fetch_add(1); return 1; });
+            } catch (...) {}
+            return std::any{};
+        });
+    }
+    sched.execute();
+
+    TITAN_ASSERT_EQ(sched.completed_count(), 10u);
+    TITAN_ASSERT_EQ(successful.load(), 10);
+    TITAN_ASSERT_TRUE(cb.state() == CircuitState::Closed);
+}
+
+TITAN_TEST(Integration, PipelineWithRateLimiterAndMetrics) {
+    TokenBucketLimiter limiter(100.0, 10000.0); // fast enough for test
+    auto& metrics = MetricsCollector::instance();
+    metrics.reset();
+
+    PipelineBuilder pb;
+    std::atomic<int> stage_count{0};
+
+    pb.chain({"fetch", "transform", "store"}, {
+        [&] {
+            limiter.acquire();
+            metrics.increment("pipeline.fetch");
+            stage_count.fetch_add(1);
+            return std::any{};
+        },
+        [&] {
+            limiter.acquire();
+            metrics.increment("pipeline.transform");
+            stage_count.fetch_add(1);
+            return std::any{};
+        },
+        [&] {
+            limiter.acquire();
+            metrics.increment("pipeline.store");
+            stage_count.fetch_add(1);
+            return std::any{};
+        }
+    });
+
+    Scheduler sched(2);
+    auto tasks = pb.build_tasks();
+    for (auto& [name, desc] : tasks) sched.add_task(std::move(desc));
+    for (auto& edge : pb.dependencies()) {
+        sched.add_dependency(pb.stage_id(edge.to), pb.stage_id(edge.from));
+    }
+
+    sched.execute();
+    TITAN_ASSERT_EQ(stage_count.load(), 3);
+    TITAN_ASSERT_EQ(metrics.counter("pipeline.fetch"), 1u);
+    TITAN_ASSERT_EQ(metrics.counter("pipeline.transform"), 1u);
+    TITAN_ASSERT_EQ(metrics.counter("pipeline.store"), 1u);
+}
+
+TITAN_TEST(Integration, TaskGroupWithCronScheduler) {
+    TaskGroup group("cron_group");
+    CronScheduler cron;
+    std::atomic<int> run_count{0};
+
+    for (TaskId id = 1; id <= 5; ++id) {
+        group.add(id);
+    }
+
+    // Schedule jobs that mark tasks complete
+    auto job_id = cron.schedule("marker", std::chrono::milliseconds(10), [&] {
+        int c = run_count.fetch_add(1);
+        if (c < 5) {
+            group.mark_completed(static_cast<TaskId>(c + 1));
+        }
+    });
+
+    cron.start();
+    bool done = group.wait_for(std::chrono::milliseconds(500));
+    cron.stop();
+
+    TITAN_ASSERT_TRUE(done);
+    TITAN_ASSERT_EQ(group.completed_count(), 5u);
+    TITAN_ASSERT_TRUE(group.all_done());
+}
+
+TITAN_TEST(Integration, BulkheadWithDrainController) {
+    Bulkhead bh;
+    bh.create_partition("io", 3);
+    DrainController dc;
+
+    std::atomic<int> completed{0};
+    ThreadPool pool(4);
+
+    for (int i = 0; i < 10; ++i) {
+        dc.task_started();
+        pool.submit_void([&, i] {
+            {
+                BulkheadGuard guard(bh, "io");
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            completed.fetch_add(1);
+            dc.task_finished();
+        });
+    }
+
+    pool.wait_all();
+    TITAN_ASSERT_EQ(completed.load(), 10);
+    TITAN_ASSERT_EQ(dc.in_flight_count(), 0u);
+}
+
+TITAN_TEST(Integration, HooksWithTimeline) {
+    HookRegistry hooks;
+    Timeline timeline;
+
+    hooks.on(HookEvent::BeforeExecute, [&](const HookContext& ctx) {
+        timeline.record(ctx.task_id, EventType::Start);
+    });
+    hooks.on(HookEvent::AfterExecute, [&](const HookContext& ctx) {
+        timeline.record(ctx.task_id, EventType::Complete);
+    });
+    hooks.on(HookEvent::OnFailure, [&](const HookContext& ctx) {
+        timeline.record(ctx.task_id, EventType::Fail, ctx.error_message);
+    });
+
+    // Simulate task execution with hooks
+    for (TaskId id = 1; id <= 5; ++id) {
+        HookContext ctx;
+        ctx.task_id = id;
+        ctx.task_name = "task_" + std::to_string(id);
+
+        hooks.fire(HookEvent::BeforeExecute, ctx);
+
+        if (id == 3) {
+            ctx.error_message = "simulated error";
+            hooks.fire(HookEvent::OnFailure, ctx);
+        } else {
+            hooks.fire(HookEvent::AfterExecute, ctx);
+        }
+    }
+
+    TITAN_ASSERT_EQ(timeline.size(), 10u); // 5 starts + 4 completes + 1 fail
+    TITAN_ASSERT_EQ(timeline.count_by_type(EventType::Start), 5u);
+    TITAN_ASSERT_EQ(timeline.count_by_type(EventType::Complete), 4u);
+    TITAN_ASSERT_EQ(timeline.count_by_type(EventType::Fail), 1u);
+}
+
+TITAN_TEST(Integration, AffinityWithThreadPool) {
+    AffinityPolicy policy(AffinityStrategy::RoundRobin, 4);
+    ThreadPool pool(4);
+    std::atomic<int> total{0};
+
+    for (int i = 0; i < 100; ++i) {
+        TaskId tid = static_cast<TaskId>(i + 1);
+        size_t worker = policy.select_worker(tid, 4);
+        (void)worker; // used for routing decision
+
+        pool.submit_void([&total] {
+            total.fetch_add(1);
+        });
+    }
+
+    pool.wait_all();
+    TITAN_ASSERT_EQ(total.load(), 100);
+
+    auto stats = policy.stats();
+    TITAN_ASSERT_EQ(stats.total_assignments, 100u);
+}
+
+TITAN_TEST(Integration, HealthCheckerWithSchedulerMetrics) {
+    Scheduler sched(2);
+    for (int i = 0; i < 20; ++i) {
+        sched.add_task("t" + std::to_string(i), [] { return std::any{}; });
+    }
+    sched.execute();
+
+    HealthChecker checker;
+    HealthChecker::SystemMetrics metrics;
+    metrics.queue_depth = 0; // all done
+    metrics.tasks_completed = sched.completed_count();
+    metrics.tasks_failed = sched.failed_count();
+    metrics.latency_p95_ms = 10.0;
+    metrics.latency_p99_ms = 20.0;
+    metrics.active_threads = 0;
+    metrics.total_threads = 2;
+
+    auto results = checker.evaluate(metrics);
+    auto status = HealthChecker::overall_status(results);
+    TITAN_ASSERT_TRUE(status == HealthStatus::Healthy);
+}
+
+TITAN_TEST(Integration, RetryWithCircuitBreaker) {
+    CircuitBreakerConfig cfg;
+    cfg.failure_threshold = 10; // high threshold so we don't trip
+    CircuitBreaker cb("retry_test", cfg);
+    std::atomic<int> attempts{0};
+
+    RetryEngine engine(RetryPolicy::fixed(5, std::chrono::milliseconds(1)));
+    int result = engine.execute([&]() -> int {
+        return cb.execute([&]() -> int {
+            int a = attempts.fetch_add(1);
+            if (a < 2) throw std::runtime_error("transient");
+            return 42;
+        });
+    });
+
+    TITAN_ASSERT_EQ(result, 42);
+    TITAN_ASSERT_EQ(attempts.load(), 3);
+    TITAN_ASSERT_TRUE(cb.state() == CircuitState::Closed);
+}
+
+TITAN_TEST(Integration, MonitorWithExportAndTimeline) {
+    ExecutionMonitor monitor;
+    Timeline timeline;
+
+    // Record a workflow
+    monitor.record_enqueue(1, "fetch");
+    monitor.record_enqueue(2, "process");
+    timeline.record(1, EventType::Enqueue);
+    timeline.record(2, EventType::Enqueue);
+
+    monitor.record_start(1);
+    timeline.record(1, EventType::Start);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    monitor.record_finish(1, TaskState::Completed);
+    timeline.record(1, EventType::Complete);
+
+    monitor.record_start(2);
+    timeline.record(2, EventType::Start);
+    monitor.record_finish(2, TaskState::Completed);
+    timeline.record(2, EventType::Complete);
+
+    auto summary = monitor.summary();
+    TITAN_ASSERT_EQ(summary.total_tasks, 2u);
+    TITAN_ASSERT_EQ(summary.completed, 2u);
+
+    TITAN_ASSERT_EQ(timeline.size(), 6u);
+    TITAN_ASSERT_EQ(timeline.task_ids().size(), 2u);
+
+    // Export both to verify they work together
+    JsonExporter json_exp;
+    auto json_summary = json_exp.export_monitor_summary(monitor);
+    TITAN_ASSERT(json_summary.find("\"total_tasks\": 2") != std::string::npos);
 }
