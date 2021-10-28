@@ -10,6 +10,7 @@
 #include <titanqueue/affinity.hpp>
 #include <titanqueue/timeline.hpp>
 #include <titanqueue/barrier.hpp>
+#include <titanqueue/health.hpp>
 #include <atomic>
 #include <thread>
 #include <vector>
@@ -246,4 +247,192 @@ TITAN_TEST(Stress, ConcurrentTimelineRecording) {
 
     for (auto& t : threads) t.join();
     TITAN_ASSERT_EQ(tl.size(), static_cast<size_t>(THREADS * OPS));
+}
+
+// ---- Part 2: More advanced stress scenarios ----
+
+TITAN_TEST(Stress, PriorityQueueLargeScale) {
+    IndexedPriorityQueue<int> pq;
+    constexpr int N = 2000;
+
+    // Push a large number of items
+    for (int i = 0; i < N; ++i) {
+        pq.push(static_cast<TaskId>(i + 1), N - i);
+    }
+    TITAN_ASSERT_EQ(pq.size(), static_cast<size_t>(N));
+
+    // Pop all - should come out in priority order
+    int popped = 0;
+    int prev = -1;
+    while (!pq.empty()) {
+        auto [id, prio] = pq.pop();
+        TITAN_ASSERT_GE(prio, prev); // min-heap order
+        prev = prio;
+        ++popped;
+    }
+    TITAN_ASSERT_EQ(popped, N);
+}
+
+TITAN_TEST(Stress, AffinityPolicyConcurrent) {
+    AffinityPolicy policy(AffinityStrategy::Sticky, 8);
+    constexpr int THREADS = 8;
+    constexpr int OPS = 500;
+
+    std::vector<std::thread> threads;
+    for (int t = 0; t < THREADS; ++t) {
+        threads.emplace_back([&, t] {
+            for (int i = 0; i < OPS; ++i) {
+                TaskId id = static_cast<TaskId>(t * OPS + i + 1);
+                size_t w = policy.select_worker(id, 8);
+                policy.record_execution(id, w);
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+
+    auto stats = policy.stats();
+    TITAN_ASSERT_EQ(stats.total_assignments, static_cast<uint64_t>(THREADS * OPS));
+}
+
+TITAN_TEST(Stress, BoundedQueueDropOldestUnderPressure) {
+    BoundedQueue<int> queue(50, BackpressureStrategy::DropOldest);
+    constexpr int N = 500;
+
+    // Push more than capacity, oldest should be dropped
+    for (int i = 0; i < N; ++i) {
+        queue.push(i);
+    }
+
+    TITAN_ASSERT_EQ(queue.size(), 50u);
+
+    // The remaining items should be the newest ones
+    int first_val;
+    TITAN_ASSERT_TRUE(queue.try_pop(first_val));
+    TITAN_ASSERT_GE(first_val, N - 50); // should be from the last 50
+}
+
+TITAN_TEST(Stress, SchedulerDiamondDAG) {
+    // Create a diamond DAG pattern: source -> N middle -> sink
+    Scheduler sched(4);
+    std::atomic<int> counter{0};
+    constexpr int FAN_WIDTH = 100;
+
+    auto source = sched.add_task("source", [&counter] {
+        counter.fetch_add(1);
+        return std::any{};
+    });
+
+    std::vector<TaskId> middle;
+    for (int i = 0; i < FAN_WIDTH; ++i) {
+        auto mid = sched.add_task("mid_" + std::to_string(i), [&counter] {
+            counter.fetch_add(1);
+            return std::any{};
+        });
+        sched.add_dependency(mid, source);
+        middle.push_back(mid);
+    }
+
+    auto sink = sched.add_task("sink", [&counter] {
+        counter.fetch_add(1);
+        return std::any{};
+    });
+    for (auto mid : middle) {
+        sched.add_dependency(sink, mid);
+    }
+
+    sched.execute();
+    TITAN_ASSERT_EQ(counter.load(), FAN_WIDTH + 2); // source + middle + sink
+    TITAN_ASSERT_EQ(sched.completed_count(), static_cast<size_t>(FAN_WIDTH + 2));
+}
+
+TITAN_TEST(Stress, ConcurrentSpinLockHammer) {
+    SpinLock sl;
+    std::atomic<int> counter{0};
+    constexpr int THREADS = 8;
+    constexpr int OPS = 2000;
+
+    std::vector<std::thread> threads;
+    for (int i = 0; i < THREADS; ++i) {
+        threads.emplace_back([&] {
+            for (int j = 0; j < OPS; ++j) {
+                sl.lock();
+                counter.fetch_add(1);
+                sl.unlock();
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+    TITAN_ASSERT_EQ(counter.load(), THREADS * OPS);
+}
+
+TITAN_TEST(Stress, HealthCheckerConcurrent) {
+    HealthChecker checker;
+    constexpr int THREADS = 4;
+    constexpr int OPS = 500;
+
+    std::vector<std::thread> threads;
+    std::atomic<int> healthy_count{0};
+    for (int t = 0; t < THREADS; ++t) {
+        threads.emplace_back([&] {
+            for (int i = 0; i < OPS; ++i) {
+                HealthChecker::SystemMetrics m{};
+                m.queue_depth = static_cast<size_t>(i % 200);
+                m.tasks_completed = 100;
+                m.tasks_failed = static_cast<uint64_t>(i % 5);
+                m.latency_p95_ms = static_cast<double>(i % 50);
+                m.latency_p99_ms = static_cast<double>(i % 80);
+                m.active_threads = static_cast<size_t>(i % 4);
+                m.total_threads = 4;
+                auto results = checker.evaluate(m);
+                auto status = HealthChecker::overall_status(results);
+                if (status == HealthStatus::Healthy) {
+                    healthy_count.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& t : threads) t.join();
+    // Just verify no crashes and some were healthy
+    TITAN_ASSERT_GT(healthy_count.load(), 0);
+}
+
+TITAN_TEST(Stress, CacheEvictionUnderLoad) {
+    ResultCache cache(100); // small cache
+    constexpr int N = 1000;
+
+    // Insert way more than capacity
+    for (int i = 0; i < N; ++i) {
+        cache.put(static_cast<TaskId>(i + 1), std::any(i));
+    }
+
+    // Cache should be at capacity
+    TITAN_ASSERT_EQ(cache.size(), 100u);
+
+    // Recent items should be present
+    TITAN_ASSERT_TRUE(cache.has(static_cast<TaskId>(N)));
+    // Old items should be evicted
+    TITAN_ASSERT_FALSE(cache.has(static_cast<TaskId>(1)));
+
+    auto stats = cache.stats();
+    TITAN_ASSERT_EQ(stats.puts, static_cast<uint64_t>(N));
+    TITAN_ASSERT_GT(stats.evictions, 0u);
+}
+
+TITAN_TEST(Stress, ThreadPoolWorkStealing) {
+    ThreadPool pool(4);
+    std::atomic<int> counter{0};
+    constexpr int N = 5000;
+
+    // Submit all tasks to create work stealing opportunities
+    for (int i = 0; i < N; ++i) {
+        pool.submit_void([&counter] {
+            counter.fetch_add(1);
+        });
+    }
+
+    pool.wait_all();
+    TITAN_ASSERT_EQ(counter.load(), N);
+
+    auto stats = pool.stats();
+    TITAN_ASSERT_EQ(stats.total_tasks_executed, static_cast<uint64_t>(N));
 }
