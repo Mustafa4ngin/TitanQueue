@@ -103,6 +103,63 @@ std::string DotExporter::export_graph_with_timing(
     return ss.str();
 }
 
+std::string DotExporter::mermaid_export(const TaskGraph& graph) const {
+    std::ostringstream ss;
+    ss << "graph " << config_.rankdir << "\n";
+
+    for (TaskId id : graph.nodes()) {
+        ss << "    n" << id;
+        const auto& label = graph.node_label(id);
+        if (config_.show_labels && !label.empty()) {
+            ss << "[\"" << label << "\"]";
+        } else {
+            ss << "[\"" << id << "\"]";
+        }
+        ss << "\n";
+    }
+
+    for (auto& edge : graph.edges()) {
+        ss << "    n" << edge.from << " --> n" << edge.to;
+        if (config_.show_weights && edge.weight != 1.0) {
+            ss << " -- \"" << edge.weight << "\"";
+        }
+        ss << "\n";
+    }
+
+    return ss.str();
+}
+
+std::string DotExporter::mermaid_export_with_state(
+    const TaskGraph& graph,
+    const std::unordered_map<TaskId, TaskState>& states) const {
+    std::ostringstream ss;
+    ss << "graph " << config_.rankdir << "\n";
+
+    for (TaskId id : graph.nodes()) {
+        ss << "    n" << id;
+        const auto& label = graph.node_label(id);
+        if (config_.show_labels && !label.empty()) {
+            ss << "[\"" << label << "\"]";
+        } else {
+            ss << "[\"" << id << "\"]";
+        }
+        ss << "\n";
+
+        // Add style class based on state
+        auto sit = states.find(id);
+        if (sit != states.end()) {
+            ss << "    style n" << id << " fill:";
+            ss << state_color(sit->second) << "\n";
+        }
+    }
+
+    for (auto& edge : graph.edges()) {
+        ss << "    n" << edge.from << " --> n" << edge.to << "\n";
+    }
+
+    return ss.str();
+}
+
 void DotExporter::set_config(DotConfig config) {
     config_ = std::move(config);
 }

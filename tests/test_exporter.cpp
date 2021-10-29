@@ -129,3 +129,91 @@ TITAN_TEST(JsonExporter, EscapeJsonSpecialChars) {
     TITAN_ASSERT(json.find("\\\\") != std::string::npos);
     TITAN_ASSERT(json.find("\\r") != std::string::npos);
 }
+
+// ---- Mermaid Export Tests ----
+
+TITAN_TEST(DotExporter, MermaidBasicGraph) {
+    TaskGraph g;
+    g.add_node_with_id(1, "Fetch");
+    g.add_node_with_id(2, "Process");
+    g.add_node_with_id(3, "Store");
+    g.add_edge(1, 2);
+    g.add_edge(2, 3);
+
+    DotExporter exp;
+    auto mermaid = exp.mermaid_export(g);
+    TITAN_ASSERT(mermaid.find("graph") != std::string::npos);
+    TITAN_ASSERT(mermaid.find("n1") != std::string::npos);
+    TITAN_ASSERT(mermaid.find("-->") != std::string::npos);
+    TITAN_ASSERT(mermaid.find("Fetch") != std::string::npos);
+    TITAN_ASSERT(mermaid.find("Process") != std::string::npos);
+    TITAN_ASSERT(mermaid.find("Store") != std::string::npos);
+}
+
+TITAN_TEST(DotExporter, MermaidWithState) {
+    TaskGraph g;
+    g.add_node_with_id(1, "A");
+    g.add_node_with_id(2, "B");
+    g.add_node_with_id(3, "C");
+    g.add_edge(1, 2);
+    g.add_edge(2, 3);
+
+    std::unordered_map<TaskId, TaskState> states = {
+        {1, TaskState::Completed},
+        {2, TaskState::Running},
+        {3, TaskState::Pending}
+    };
+
+    DotExporter exp;
+    auto mermaid = exp.mermaid_export_with_state(g, states);
+    TITAN_ASSERT(mermaid.find("style n1") != std::string::npos);
+    TITAN_ASSERT(mermaid.find("#90EE90") != std::string::npos); // completed color
+    TITAN_ASSERT(mermaid.find("#FFD700") != std::string::npos); // running color
+    TITAN_ASSERT(mermaid.find("#87CEEB") != std::string::npos); // pending color
+}
+
+TITAN_TEST(DotExporter, MermaidDiamondPattern) {
+    TaskGraph g;
+    g.add_node_with_id(1, "Source");
+    g.add_node_with_id(2, "PathA");
+    g.add_node_with_id(3, "PathB");
+    g.add_node_with_id(4, "Sink");
+    g.add_edge(1, 2);
+    g.add_edge(1, 3);
+    g.add_edge(2, 4);
+    g.add_edge(3, 4);
+
+    DotExporter exp;
+    auto mermaid = exp.mermaid_export(g);
+
+    // Count arrow occurrences
+    size_t arrow_count = 0;
+    size_t pos = 0;
+    while ((pos = mermaid.find("-->", pos)) != std::string::npos) {
+        ++arrow_count;
+        pos += 3;
+    }
+    TITAN_ASSERT_EQ(arrow_count, 4u);
+}
+
+TITAN_TEST(DotExporter, MermaidCustomDirection) {
+    DotExporter::DotConfig cfg;
+    cfg.rankdir = "LR";
+    DotExporter exp(cfg);
+
+    TaskGraph g;
+    g.add_node_with_id(1, "Start");
+    g.add_node_with_id(2, "End");
+    g.add_edge(1, 2);
+
+    auto mermaid = exp.mermaid_export(g);
+    TITAN_ASSERT(mermaid.find("graph LR") != std::string::npos);
+}
+
+TITAN_TEST(DotExporter, MermaidEmptyGraph) {
+    TaskGraph g;
+    DotExporter exp;
+    auto mermaid = exp.mermaid_export(g);
+    TITAN_ASSERT(mermaid.find("graph") != std::string::npos);
+    TITAN_ASSERT(mermaid.find("-->") == std::string::npos);
+}

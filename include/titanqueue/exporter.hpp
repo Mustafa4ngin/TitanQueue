@@ -42,6 +42,14 @@ public:
         const TaskGraph& graph,
         const ExecutionMonitor& monitor) const;
 
+    /// Export graph as Mermaid diagram syntax for GitHub rendering.
+    std::string mermaid_export(const TaskGraph& graph) const;
+
+    /// Export graph with state as Mermaid diagram.
+    std::string mermaid_export_with_state(
+        const TaskGraph& graph,
+        const std::unordered_map<TaskId, TaskState>& states) const;
+
     void set_config(DotConfig config);
     const DotConfig& config() const { return config_; }
 
