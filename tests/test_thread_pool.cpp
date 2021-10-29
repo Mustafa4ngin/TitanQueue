@@ -292,3 +292,89 @@ TITAN_TEST(ThreadPool, WaitAllEmptyPool) {
     pool.wait_all(); // should return immediately
     TITAN_ASSERT_TRUE(pool.is_idle());
 }
+
+TITAN_TEST(ThreadPool, SubmitPriorityHighCompletes) {
+    ThreadPool pool(2);
+    std::atomic<int> counter{0};
+
+    // Submit normal tasks
+    for (int i = 0; i < 10; ++i) {
+        pool.submit_void([&counter]() {
+            counter.fetch_add(1);
+        });
+    }
+
+    // Submit high-priority task
+    pool.submit_priority([&counter]() {
+        counter.fetch_add(100);
+    }, true);
+
+    pool.wait_all();
+    TITAN_ASSERT_EQ(counter.load(), 110); // 10 normal + 100 priority
+}
+
+TITAN_TEST(ThreadPool, SubmitPriorityNormalCompletes) {
+    ThreadPool pool(2);
+    std::atomic<int> counter{0};
+
+    pool.submit_priority([&counter]() {
+        counter.fetch_add(1);
+    }, false); // normal priority
+
+    pool.wait_all();
+    TITAN_ASSERT_EQ(counter.load(), 1);
+}
+
+TITAN_TEST(ThreadPool, SubmitHighReturnsFuture) {
+    ThreadPool pool(4);
+
+    auto f1 = pool.submit_high([]() { return 42; });
+    auto f2 = pool.submit_high([]() { return std::string("hello"); });
+    auto f3 = pool.submit_high([](int a, int b) { return a + b; }, 10, 20);
+
+    TITAN_ASSERT_EQ(f1.get(), 42);
+    TITAN_ASSERT_EQ(f2.get(), std::string("hello"));
+    TITAN_ASSERT_EQ(f3.get(), 30);
+}
+
+TITAN_TEST(ThreadPool, SubmitPriorityMultiple) {
+    ThreadPool pool(2);
+    std::atomic<int> total{0};
+
+    // Mix of normal and priority submissions
+    for (int i = 0; i < 50; ++i) {
+        if (i % 5 == 0) {
+            pool.submit_priority([&total]() {
+                total.fetch_add(10);
+            }, true);
+        } else {
+            pool.submit_void([&total]() {
+                total.fetch_add(1);
+            });
+        }
+    }
+
+    pool.wait_all();
+    // 10 priority (x10) + 40 normal (x1) = 140
+    TITAN_ASSERT_EQ(total.load(), 140);
+}
+
+TITAN_TEST(ThreadPool, SubmitHighConcurrent) {
+    ThreadPool pool(4);
+    constexpr int N = 200;
+    std::vector<std::future<int>> futures;
+
+    for (int i = 0; i < N; ++i) {
+        futures.push_back(pool.submit_high([i]() { return i * i; }));
+    }
+
+    int sum = 0;
+    for (auto& f : futures) {
+        sum += f.get();
+    }
+
+    // Sum of i^2 from 0 to N-1
+    int expected = 0;
+    for (int i = 0; i < N; ++i) expected += i * i;
+    TITAN_ASSERT_EQ(sum, expected);
+}

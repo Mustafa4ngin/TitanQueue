@@ -50,6 +50,15 @@ public:
 
     void submit_void(std::function<void()> task);
 
+    /// Submit a task with priority. High-priority tasks go to the front of
+    /// the global queue and are picked up before normal tasks.
+    void submit_priority(std::function<void()> task, bool high_priority = true);
+
+    /// Typed submit with priority.
+    template <typename F, typename... Args>
+    auto submit_high(F&& f, Args&&... args)
+        -> std::future<typename std::invoke_result<F, Args...>::type>;
+
     void wait_all();
     void shutdown();
 
@@ -104,6 +113,27 @@ auto ThreadPool::submit(F&& f, Args&&... args)
     size_t target = next_queue_.fetch_add(1) % queues_.size();
     queues_[target]->push_bottom([task]() { (*task)(); });
 
+    cv_.notify_one();
+    return future;
+}
+
+template <typename F, typename... Args>
+auto ThreadPool::submit_high(F&& f, Args&&... args)
+    -> std::future<typename std::invoke_result<F, Args...>::type>
+{
+    using RetType = typename std::invoke_result<F, Args...>::type;
+    auto task = std::make_shared<std::packaged_task<RetType()>>(
+        [fn = std::forward<F>(f),
+         tup = std::make_tuple(std::forward<Args>(args)...)]() mutable -> RetType {
+            return std::apply(std::move(fn), std::move(tup));
+        });
+    auto future = task->get_future();
+
+    ++pending_;
+    {
+        std::lock_guard<std::mutex> lock(global_mtx_);
+        global_queue_.push_front([task]() { (*task)(); });
+    }
     cv_.notify_one();
     return future;
 }

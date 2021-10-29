@@ -75,6 +75,21 @@ void ThreadPool::submit_void(std::function<void()> task) {
     cv_.notify_one();
 }
 
+void ThreadPool::submit_priority(std::function<void()> task, bool high_priority) {
+    if (!running_) return;
+    ++pending_;
+    if (high_priority) {
+        // High priority: push to front of global queue so it's picked first
+        std::lock_guard<std::mutex> lock(global_mtx_);
+        global_queue_.push_front(std::move(task));
+    } else {
+        // Normal priority: push to a worker queue via round-robin
+        size_t target = next_queue_.fetch_add(1) % queues_.size();
+        queues_[target]->push_bottom(std::move(task));
+    }
+    cv_.notify_one();
+}
+
 void ThreadPool::wait_all() {
     std::unique_lock<std::mutex> lock(global_mtx_);
     done_cv_.wait(lock, [this] { return pending_.load() == 0; });
