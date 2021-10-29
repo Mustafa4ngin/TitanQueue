@@ -197,11 +197,21 @@ void Scheduler::reset() {
     failed_ = false;
 }
 
+HookRegistry& Scheduler::hooks() { return hooks_; }
+const HookRegistry& Scheduler::hooks() const { return hooks_; }
+
 void Scheduler::cancel_all() {
     std::lock_guard<std::mutex> lock(mtx_);
     for (auto& [id, task] : tasks_) {
         if (task.state == TaskState::Pending || task.state == TaskState::Ready) {
             task.mark_cancelled();
+
+            HookContext ctx;
+            ctx.task_id = id;
+            ctx.task_name = task.name;
+            ctx.state = TaskState::Cancelled;
+            hooks_.fire(HookEvent::OnCancel, ctx);
+
             finished_count_.fetch_add(1);
         }
     }
@@ -240,6 +250,7 @@ void Scheduler::dispatch_task_locked(TaskId id) {
     pool_->submit_void([this, id]() {
         TaskFunction work_fn;
         std::optional<Duration> task_timeout;
+        std::string task_name;
         {
             std::lock_guard<std::mutex> lock(mtx_);
             auto it = tasks_.find(id);
@@ -251,12 +262,22 @@ void Scheduler::dispatch_task_locked(TaskId id) {
             it->second.mark_running();
             work_fn = it->second.work;
             task_timeout = it->second.timeout;
+            task_name = it->second.name;
+        }
+
+        // Fire BeforeExecute hook
+        {
+            HookContext ctx;
+            ctx.task_id = id;
+            ctx.task_name = task_name;
+            ctx.state = TaskState::Running;
+            hooks_.fire(HookEvent::BeforeExecute, ctx);
         }
 
         // Register with watchdog for timeout enforcement
         if (task_timeout && watchdog_) {
             auto deadline = Clock::now() + *task_timeout;
-            watchdog_->watch(id, deadline, [this](TaskId tid) {
+            watchdog_->watch(id, deadline, [this, task_name](TaskId tid) {
                 {
                     std::lock_guard<std::mutex> lock(mtx_);
                     auto it = tasks_.find(tid);
@@ -264,6 +285,15 @@ void Scheduler::dispatch_task_locked(TaskId id) {
                         it->second.mark_failed("Task timed out");
                     }
                 }
+
+                // Fire OnTimeout hook
+                HookContext ctx;
+                ctx.task_id = tid;
+                ctx.task_name = task_name;
+                ctx.state = TaskState::Failed;
+                ctx.error_message = "Task timed out";
+                hooks_.fire(HookEvent::OnTimeout, ctx);
+
                 on_task_failed(tid);
             });
         }
@@ -275,26 +305,53 @@ void Scheduler::dispatch_task_locked(TaskId id) {
             // Unregister from watchdog on success
             if (watchdog_) watchdog_->unwatch(id);
 
+            Duration elapsed;
             {
                 std::lock_guard<std::mutex> lock(mtx_);
                 // Check if watchdog already marked it failed
                 if (tasks_[id].state == TaskState::Running) {
                     tasks_[id].mark_completed(std::move(result));
+                    elapsed = tasks_[id].execution_time();
                 } else {
                     return; // already handled by watchdog
                 }
             }
+
+            // Fire AfterExecute hook
+            {
+                HookContext ctx;
+                ctx.task_id = id;
+                ctx.task_name = task_name;
+                ctx.state = TaskState::Completed;
+                ctx.elapsed = elapsed;
+                hooks_.fire(HookEvent::AfterExecute, ctx);
+            }
+
             on_task_complete(id);
         } catch (const std::exception& e) {
             if (watchdog_) watchdog_->unwatch(id);
+            Duration elapsed;
             {
                 std::lock_guard<std::mutex> lock(mtx_);
                 if (tasks_[id].state == TaskState::Running) {
                     tasks_[id].mark_failed(e.what());
+                    elapsed = tasks_[id].execution_time();
                 } else {
                     return;
                 }
             }
+
+            // Fire OnFailure hook
+            {
+                HookContext ctx;
+                ctx.task_id = id;
+                ctx.task_name = task_name;
+                ctx.state = TaskState::Failed;
+                ctx.error_message = e.what();
+                ctx.elapsed = elapsed;
+                hooks_.fire(HookEvent::OnFailure, ctx);
+            }
+
             on_task_failed(id);
         }
     });

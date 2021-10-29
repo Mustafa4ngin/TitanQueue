@@ -4,6 +4,7 @@
 #include "thread_pool.hpp"
 #include "task.hpp"
 #include "watchdog.hpp"
+#include "hooks.hpp"
 #include <unordered_map>
 #include <mutex>
 #include <condition_variable>
@@ -75,6 +76,10 @@ public:
     void reset();
     void cancel_all();
 
+    /// Access the hook registry for this scheduler.
+    HookRegistry& hooks();
+    const HookRegistry& hooks() const;
+
     bool has_failures() const;
     std::vector<TaskId> failed_tasks() const;
     std::vector<TaskId> completed_tasks() const;
@@ -107,6 +112,7 @@ private:
     std::atomic<bool> executing_{false};
     std::thread async_thread_;  // joinable thread for execute_async
     std::unique_ptr<TimeoutWatchdog> watchdog_;
+    HookRegistry hooks_;
 };
 
 } // namespace titanqueue

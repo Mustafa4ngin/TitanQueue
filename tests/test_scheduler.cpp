@@ -368,3 +368,122 @@ TITAN_TEST(Scheduler, TaskDescriptorBuild) {
     sched.execute();
     TITAN_ASSERT_EQ(std::any_cast<int>(sched.task_result(t)), 100);
 }
+
+// ---- Scheduler Hooks Tests ----
+
+TITAN_TEST(Scheduler, HooksBeforeAndAfterExecute) {
+    Scheduler sched(2);
+    std::atomic<int> before_count{0};
+    std::atomic<int> after_count{0};
+
+    sched.hooks().on(HookEvent::BeforeExecute, [&](const HookContext& ctx) {
+        before_count.fetch_add(1);
+    });
+    sched.hooks().on(HookEvent::AfterExecute, [&](const HookContext& ctx) {
+        after_count.fetch_add(1);
+    });
+
+    for (int i = 0; i < 5; ++i) {
+        sched.add_task("t" + std::to_string(i), [] { return std::any{}; });
+    }
+    sched.execute();
+
+    TITAN_ASSERT_EQ(before_count.load(), 5);
+    TITAN_ASSERT_EQ(after_count.load(), 5);
+}
+
+TITAN_TEST(Scheduler, HooksOnFailure) {
+    Scheduler sched(2);
+    std::atomic<int> failure_count{0};
+    std::string last_error;
+    std::mutex err_mtx;
+
+    sched.hooks().on(HookEvent::OnFailure, [&](const HookContext& ctx) {
+        failure_count.fetch_add(1);
+        std::lock_guard<std::mutex> lk(err_mtx);
+        last_error = ctx.error_message;
+    });
+
+    sched.add_task("failing_task", []() -> std::any {
+        throw std::runtime_error("kaboom");
+    });
+    sched.add_task("ok_task", [] { return std::any{}; });
+
+    sched.execute();
+
+    TITAN_ASSERT_EQ(failure_count.load(), 1);
+    TITAN_ASSERT_EQ(last_error, "kaboom");
+}
+
+TITAN_TEST(Scheduler, HooksContextCarriesTaskInfo) {
+    Scheduler sched(1);
+    std::string captured_name;
+    TaskId captured_id = 0;
+    std::mutex cap_mtx;
+
+    sched.hooks().on(HookEvent::BeforeExecute, [&](const HookContext& ctx) {
+        std::lock_guard<std::mutex> lk(cap_mtx);
+        captured_name = ctx.task_name;
+        captured_id = ctx.task_id;
+    });
+
+    auto tid = sched.add_task("my_task", [] { return std::any{}; });
+    sched.execute();
+
+    TITAN_ASSERT_EQ(captured_name, "my_task");
+    TITAN_ASSERT_EQ(captured_id, tid);
+}
+
+TITAN_TEST(Scheduler, HooksMultipleCallbacks) {
+    Scheduler sched(2);
+    std::atomic<int> count1{0};
+    std::atomic<int> count2{0};
+    std::atomic<int> count3{0};
+
+    sched.hooks().on(HookEvent::AfterExecute, [&](const HookContext&) {
+        count1.fetch_add(1);
+    });
+    sched.hooks().on(HookEvent::AfterExecute, [&](const HookContext&) {
+        count2.fetch_add(1);
+    });
+    sched.hooks().on_any([&](const HookContext&) {
+        count3.fetch_add(1);
+    });
+
+    sched.add_task("t1", [] { return std::any{}; });
+    sched.execute();
+
+    TITAN_ASSERT_EQ(count1.load(), 1);
+    TITAN_ASSERT_EQ(count2.load(), 1);
+    TITAN_ASSERT_GE(count3.load(), 2); // at least BeforeExecute + AfterExecute
+}
+
+TITAN_TEST(Scheduler, HooksWithDAG) {
+    Scheduler sched(2);
+    std::vector<TaskId> before_order;
+    std::mutex order_mtx;
+
+    sched.hooks().on(HookEvent::BeforeExecute, [&](const HookContext& ctx) {
+        std::lock_guard<std::mutex> lk(order_mtx);
+        before_order.push_back(ctx.task_id);
+    });
+
+    auto t1 = sched.add_task("first", [] { return std::any{}; });
+    auto t2 = sched.add_task("second", [] { return std::any{}; });
+    auto t3 = sched.add_task("third", [] { return std::any{}; });
+    sched.add_dependency(t2, t1);
+    sched.add_dependency(t3, t2);
+    sched.execute();
+
+    // t1 must execute before t2, t2 before t3
+    TITAN_ASSERT_EQ(before_order.size(), 3u);
+    // Find positions
+    size_t pos1 = 0, pos2 = 0, pos3 = 0;
+    for (size_t i = 0; i < before_order.size(); ++i) {
+        if (before_order[i] == t1) pos1 = i;
+        if (before_order[i] == t2) pos2 = i;
+        if (before_order[i] == t3) pos3 = i;
+    }
+    TITAN_ASSERT_LT(pos1, pos2);
+    TITAN_ASSERT_LT(pos2, pos3);
+}
