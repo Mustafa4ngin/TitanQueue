@@ -13,6 +13,7 @@ void ResultCache::put(TaskId id, std::any value) {
     auto it = lookup_.find(id);
     if (it != lookup_.end()) {
         it->second->value = std::move(value);
+        it->second->expires_at = std::nullopt;
         if (policy_ == EvictionPolicy::LRU) {
             entries_.splice(entries_.end(), entries_, it->second);
         }
@@ -23,7 +24,31 @@ void ResultCache::put(TaskId id, std::any value) {
         evict_one();
     }
 
-    entries_.push_back({id, std::move(value)});
+    entries_.push_back({id, std::move(value), std::nullopt});
+    lookup_[id] = std::prev(entries_.end());
+}
+
+void ResultCache::put(TaskId id, std::any value, Duration ttl) {
+    std::lock_guard<std::mutex> lock(mtx_);
+    stats_.puts++;
+
+    auto expires = Clock::now() + ttl;
+
+    auto it = lookup_.find(id);
+    if (it != lookup_.end()) {
+        it->second->value = std::move(value);
+        it->second->expires_at = expires;
+        if (policy_ == EvictionPolicy::LRU) {
+            entries_.splice(entries_.end(), entries_, it->second);
+        }
+        return;
+    }
+
+    while (entries_.size() >= max_size_ && !entries_.empty()) {
+        evict_one();
+    }
+
+    entries_.push_back({id, std::move(value), expires});
     lookup_[id] = std::prev(entries_.end());
 }
 
@@ -34,6 +59,16 @@ std::optional<std::any> ResultCache::get(TaskId id) {
         stats_.misses++;
         return std::nullopt;
     }
+
+    // Check if expired
+    if (is_expired(*it->second)) {
+        entries_.erase(it->second);
+        lookup_.erase(it);
+        stats_.misses++;
+        stats_.invalidations++;
+        return std::nullopt;
+    }
+
     stats_.hits++;
     if (policy_ == EvictionPolicy::LRU) {
         entries_.splice(entries_.end(), entries_, it->second);
@@ -43,7 +78,9 @@ std::optional<std::any> ResultCache::get(TaskId id) {
 
 bool ResultCache::has(TaskId id) const {
     std::lock_guard<std::mutex> lock(mtx_);
-    return lookup_.count(id) > 0;
+    auto it = lookup_.find(id);
+    if (it == lookup_.end()) return false;
+    return !is_expired(*it->second);
 }
 
 void ResultCache::invalidate(TaskId id) {
@@ -153,6 +190,37 @@ ResultCache::CacheStats ResultCache::stats() const {
 void ResultCache::reset_stats() {
     std::lock_guard<std::mutex> lock(mtx_);
     stats_ = {};
+}
+
+size_t ResultCache::cleanup_expired() {
+    std::lock_guard<std::mutex> lock(mtx_);
+    size_t removed = 0;
+    auto it = entries_.begin();
+    while (it != entries_.end()) {
+        if (is_expired(*it)) {
+            lookup_.erase(it->id);
+            it = entries_.erase(it);
+            stats_.invalidations++;
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    return removed;
+}
+
+size_t ResultCache::ttl_count() const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    size_t count = 0;
+    for (auto& entry : entries_) {
+        if (entry.expires_at.has_value()) ++count;
+    }
+    return count;
+}
+
+bool ResultCache::is_expired(const CacheEntry& entry) const {
+    if (!entry.expires_at.has_value()) return false;
+    return Clock::now() >= *entry.expires_at;
 }
 
 void ResultCache::evict_one() {

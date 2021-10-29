@@ -23,6 +23,10 @@ public:
                          EvictionPolicy policy = EvictionPolicy::LRU);
 
     void put(TaskId id, std::any value);
+
+    /// Put a value with a time-to-live. Entry expires after TTL.
+    void put(TaskId id, std::any value, Duration ttl);
+
     std::optional<std::any> get(TaskId id);
     bool has(TaskId id) const;
     void invalidate(TaskId id);
@@ -49,6 +53,12 @@ public:
         }
     };
 
+    /// Remove all expired entries.
+    size_t cleanup_expired();
+
+    /// Number of entries with TTL set.
+    size_t ttl_count() const;
+
     CacheStats stats() const;
     void reset_stats();
 
@@ -59,7 +69,10 @@ private:
     struct CacheEntry {
         TaskId id;
         std::any value;
+        std::optional<TimePoint> expires_at;
     };
+
+    bool is_expired(const CacheEntry& entry) const;
 
     size_t max_size_;
     EvictionPolicy policy_;

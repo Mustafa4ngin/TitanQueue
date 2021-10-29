@@ -1,5 +1,6 @@
 #include "test_helpers.hpp"
 #include <titanqueue/cache.hpp>
+#include <thread>
 
 using namespace titanqueue;
 
@@ -173,4 +174,113 @@ TITAN_TEST(Cache, StringValues) {
 TITAN_TEST(Cache, MaxSizeAccessor) {
     ResultCache cache(42);
     TITAN_ASSERT_EQ(cache.max_size(), 42u);
+}
+
+// ---- TTL Tests ----
+
+TITAN_TEST(Cache, TTLPutAndGetBeforeExpiry) {
+    ResultCache cache(100);
+    cache.put(1, std::any(42), std::chrono::milliseconds(500));
+
+    // Should be available immediately
+    auto val = cache.get(1);
+    TITAN_ASSERT_TRUE(val.has_value());
+    TITAN_ASSERT_EQ(std::any_cast<int>(*val), 42);
+    TITAN_ASSERT_TRUE(cache.has(1));
+}
+
+TITAN_TEST(Cache, TTLExpiry) {
+    ResultCache cache(100);
+    cache.put(1, std::any(42), std::chrono::milliseconds(30));
+
+    // Available before expiry
+    TITAN_ASSERT_TRUE(cache.has(1));
+
+    // Wait for expiry
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    // Should be expired now
+    TITAN_ASSERT_FALSE(cache.has(1));
+    auto val = cache.get(1);
+    TITAN_ASSERT_FALSE(val.has_value());
+}
+
+TITAN_TEST(Cache, TTLCleanupExpired) {
+    ResultCache cache(100);
+    cache.put(1, std::any(10), std::chrono::milliseconds(20));
+    cache.put(2, std::any(20), std::chrono::milliseconds(20));
+    cache.put(3, std::any(30)); // no TTL, never expires
+    cache.put(4, std::any(40), std::chrono::milliseconds(20));
+
+    TITAN_ASSERT_EQ(cache.size(), 4u);
+    TITAN_ASSERT_EQ(cache.ttl_count(), 3u);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+
+    size_t removed = cache.cleanup_expired();
+    TITAN_ASSERT_EQ(removed, 3u); // 3 TTL entries expired
+    TITAN_ASSERT_EQ(cache.size(), 1u); // only entry 3 remains
+    TITAN_ASSERT_TRUE(cache.has(3));
+    TITAN_ASSERT_FALSE(cache.has(1));
+}
+
+TITAN_TEST(Cache, TTLMixedWithNonTTL) {
+    ResultCache cache(100);
+    cache.put(1, std::any(10)); // no TTL
+    cache.put(2, std::any(20), std::chrono::milliseconds(30)); // with TTL
+    cache.put(3, std::any(30)); // no TTL
+
+    TITAN_ASSERT_EQ(cache.ttl_count(), 1u);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    // Non-TTL entries should still be present
+    TITAN_ASSERT_TRUE(cache.has(1));
+    TITAN_ASSERT_TRUE(cache.has(3));
+    // TTL entry should be gone
+    TITAN_ASSERT_FALSE(cache.has(2));
+}
+
+TITAN_TEST(Cache, TTLUpdateResetsExpiry) {
+    ResultCache cache(100);
+    cache.put(1, std::any(10), std::chrono::milliseconds(30));
+
+    // Overwrite with longer TTL
+    cache.put(1, std::any(20), std::chrono::milliseconds(500));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    // Should still be present due to longer TTL
+    TITAN_ASSERT_TRUE(cache.has(1));
+    auto val = cache.get(1);
+    TITAN_ASSERT_TRUE(val.has_value());
+    TITAN_ASSERT_EQ(std::any_cast<int>(*val), 20);
+}
+
+TITAN_TEST(Cache, TTLOverwriteWithNoTTL) {
+    ResultCache cache(100);
+    cache.put(1, std::any(10), std::chrono::milliseconds(30));
+
+    // Overwrite without TTL
+    cache.put(1, std::any(20));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    // Should still be present since TTL was removed
+    TITAN_ASSERT_TRUE(cache.has(1));
+}
+
+TITAN_TEST(Cache, TTLCountAfterCleanup) {
+    ResultCache cache(100);
+    for (int i = 1; i <= 5; ++i) {
+        cache.put(static_cast<TaskId>(i), std::any(i),
+                  std::chrono::milliseconds(20));
+    }
+    TITAN_ASSERT_EQ(cache.ttl_count(), 5u);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    cache.cleanup_expired();
+
+    TITAN_ASSERT_EQ(cache.ttl_count(), 0u);
+    TITAN_ASSERT_EQ(cache.size(), 0u);
 }
