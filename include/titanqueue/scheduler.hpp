@@ -5,6 +5,7 @@
 #include "task.hpp"
 #include "watchdog.hpp"
 #include "hooks.hpp"
+#include "metrics.hpp"
 #include <unordered_map>
 #include <mutex>
 #include <condition_variable>
@@ -80,6 +81,11 @@ public:
     HookRegistry& hooks();
     const HookRegistry& hooks() const;
 
+    /// Enable metrics collection during execution.
+    /// Records tasks.completed, tasks.failed, task.duration histogram.
+    void enable_metrics(bool enabled = true);
+    bool metrics_enabled() const;
+
     bool has_failures() const;
     std::vector<TaskId> failed_tasks() const;
     std::vector<TaskId> completed_tasks() const;
@@ -113,6 +119,7 @@ private:
     std::thread async_thread_;  // joinable thread for execute_async
     std::unique_ptr<TimeoutWatchdog> watchdog_;
     HookRegistry hooks_;
+    bool metrics_enabled_ = false;
 };
 
 } // namespace titanqueue

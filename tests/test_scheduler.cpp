@@ -1,5 +1,6 @@
 #include "test_helpers.hpp"
 #include <titanqueue/scheduler.hpp>
+#include <titanqueue/metrics.hpp>
 #include <atomic>
 #include <thread>
 #include <set>
@@ -486,4 +487,85 @@ TITAN_TEST(Scheduler, HooksWithDAG) {
     }
     TITAN_ASSERT_LT(pos1, pos2);
     TITAN_ASSERT_LT(pos2, pos3);
+}
+
+// ---- Scheduler Metrics Tests ----
+
+TITAN_TEST(Scheduler, MetricsCompleted) {
+    auto& mc = MetricsCollector::instance();
+    mc.reset();
+
+    Scheduler sched(2);
+    sched.enable_metrics();
+
+    for (int i = 0; i < 10; ++i) {
+        sched.add_task("t" + std::to_string(i), [] { return std::any{}; });
+    }
+    sched.execute();
+
+    TITAN_ASSERT_EQ(mc.counter("tasks.completed"), 10u);
+    TITAN_ASSERT_EQ(mc.counter("tasks.failed"), 0u);
+}
+
+TITAN_TEST(Scheduler, MetricsFailed) {
+    auto& mc = MetricsCollector::instance();
+    mc.reset();
+
+    SchedulerConfig cfg;
+    cfg.num_threads = 2;
+    cfg.failure_policy = FailurePolicy::ContinueAll;
+    Scheduler sched(cfg);
+    sched.enable_metrics();
+
+    sched.add_task("ok", [] { return std::any{}; });
+    sched.add_task("fail", []() -> std::any {
+        throw std::runtime_error("boom");
+    });
+    sched.add_task("ok2", [] { return std::any{}; });
+
+    sched.execute();
+
+    TITAN_ASSERT_EQ(mc.counter("tasks.completed"), 2u);
+    TITAN_ASSERT_EQ(mc.counter("tasks.failed"), 1u);
+}
+
+TITAN_TEST(Scheduler, MetricsDurationHistogram) {
+    auto& mc = MetricsCollector::instance();
+    mc.reset();
+
+    Scheduler sched(2);
+    sched.enable_metrics();
+
+    for (int i = 0; i < 5; ++i) {
+        sched.add_task("t" + std::to_string(i), [] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return std::any{};
+        });
+    }
+    sched.execute();
+
+    auto summary = mc.histogram_summary("task.duration");
+    TITAN_ASSERT_FALSE(summary.empty());
+}
+
+TITAN_TEST(Scheduler, MetricsDisabledByDefault) {
+    auto& mc = MetricsCollector::instance();
+    mc.reset();
+
+    Scheduler sched(2);
+    // Don't enable metrics
+
+    sched.add_task("t1", [] { return std::any{}; });
+    sched.execute();
+
+    TITAN_ASSERT_EQ(mc.counter("tasks.completed"), 0u); // not incremented
+}
+
+TITAN_TEST(Scheduler, MetricsEnabledFlag) {
+    Scheduler sched(2);
+    TITAN_ASSERT_FALSE(sched.metrics_enabled());
+    sched.enable_metrics();
+    TITAN_ASSERT_TRUE(sched.metrics_enabled());
+    sched.enable_metrics(false);
+    TITAN_ASSERT_FALSE(sched.metrics_enabled());
 }

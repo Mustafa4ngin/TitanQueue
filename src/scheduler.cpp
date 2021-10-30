@@ -200,6 +200,9 @@ void Scheduler::reset() {
 HookRegistry& Scheduler::hooks() { return hooks_; }
 const HookRegistry& Scheduler::hooks() const { return hooks_; }
 
+void Scheduler::enable_metrics(bool enabled) { metrics_enabled_ = enabled; }
+bool Scheduler::metrics_enabled() const { return metrics_enabled_; }
+
 void Scheduler::cancel_all() {
     std::lock_guard<std::mutex> lock(mtx_);
     for (auto& [id, task] : tasks_) {
@@ -384,6 +387,20 @@ void Scheduler::dispatch_successors(TaskId completed_id) {
 void Scheduler::on_task_complete(TaskId id) {
     completed_.fetch_add(1);
     finished_count_.fetch_add(1);
+
+    if (metrics_enabled_) {
+        auto& mc = MetricsCollector::instance();
+        mc.increment("tasks.completed");
+
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto it = tasks_.find(id);
+        if (it != tasks_.end()) {
+            double ms = std::chrono::duration<double, std::milli>(
+                it->second.execution_time()).count();
+            mc.record_histogram("task.duration", ms);
+        }
+    }
+
     dispatch_successors(id);
     done_cv_.notify_all();
 }
@@ -391,6 +408,19 @@ void Scheduler::on_task_complete(TaskId id) {
 void Scheduler::on_task_failed(TaskId id) {
     failed_ = true;
     finished_count_.fetch_add(1);
+
+    if (metrics_enabled_) {
+        auto& mc = MetricsCollector::instance();
+        mc.increment("tasks.failed");
+
+        std::lock_guard<std::mutex> lock(mtx_);
+        auto it = tasks_.find(id);
+        if (it != tasks_.end()) {
+            double ms = std::chrono::duration<double, std::milli>(
+                it->second.execution_time()).count();
+            mc.record_histogram("task.duration", ms);
+        }
+    }
 
     if (config_.failure_policy == FailurePolicy::FailFast) {
         cancel_all();
