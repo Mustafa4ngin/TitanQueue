@@ -2,6 +2,7 @@
 #include "common.hpp"
 #include "histogram.hpp"
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <string>
 #include <atomic>
@@ -73,7 +74,7 @@ public:
 private:
     MetricsCollector() = default;
 
-    mutable std::mutex mtx_;
+    mutable std::shared_mutex mtx_;
     std::unordered_map<std::string, std::atomic<uint64_t>*> counters_;
     std::unordered_map<std::string, double> gauges_;
     std::unordered_map<std::string, std::unique_ptr<Histogram>> histograms_;

@@ -9,7 +9,17 @@ MetricsCollector& MetricsCollector::instance() {
 }
 
 void MetricsCollector::increment(const std::string& name, uint64_t delta) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    // Fast path: read-only lock for existing counters (most calls)
+    {
+        std::shared_lock<std::shared_mutex> rlock(mtx_);
+        auto it = counters_.find(name);
+        if (it != counters_.end()) {
+            it->second->fetch_add(delta);
+            return;
+        }
+    }
+    // Slow path: exclusive lock to create new counter (rare)
+    std::unique_lock<std::shared_mutex> wlock(mtx_);
     auto it = counters_.find(name);
     if (it == counters_.end()) {
         counter_storage_.push_back(std::make_unique<std::atomic<uint64_t>>(0));
@@ -20,25 +30,35 @@ void MetricsCollector::increment(const std::string& name, uint64_t delta) {
 }
 
 uint64_t MetricsCollector::counter(const std::string& name) const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> rlock(mtx_);
     auto it = counters_.find(name);
     if (it == counters_.end()) return 0;
     return it->second->load();
 }
 
 void MetricsCollector::set_gauge(const std::string& name, double value) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::unique_lock<std::shared_mutex> wlock(mtx_);
     gauges_[name] = value;
 }
 
 double MetricsCollector::gauge(const std::string& name) const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> rlock(mtx_);
     auto it = gauges_.find(name);
     return (it != gauges_.end()) ? it->second : 0.0;
 }
 
 void MetricsCollector::record_histogram(const std::string& name, double value) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    // Fast path: existing histogram (shared lock for concurrent reads)
+    {
+        std::shared_lock<std::shared_mutex> rlock(mtx_);
+        auto it = histograms_.find(name);
+        if (it != histograms_.end()) {
+            it->second->record(value);
+            return;
+        }
+    }
+    // Slow path: create new histogram under exclusive lock
+    std::unique_lock<std::shared_mutex> wlock(mtx_);
     auto it = histograms_.find(name);
     if (it == histograms_.end()) {
         histograms_[name] = std::make_unique<Histogram>(0, 10000, 100);
@@ -48,7 +68,7 @@ void MetricsCollector::record_histogram(const std::string& name, double value) {
 }
 
 std::string MetricsCollector::histogram_summary(const std::string& name) const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> rlock(mtx_);
     auto it = histograms_.find(name);
     if (it == histograms_.end()) return "{}";
     auto& h = *it->second;
@@ -63,28 +83,28 @@ std::string MetricsCollector::histogram_summary(const std::string& name) const {
 }
 
 std::vector<std::string> MetricsCollector::counter_names() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> rlock(mtx_);
     std::vector<std::string> names;
     for (auto& [k, _] : counters_) names.push_back(k);
     return names;
 }
 
 std::vector<std::string> MetricsCollector::gauge_names() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> rlock(mtx_);
     std::vector<std::string> names;
     for (auto& [k, _] : gauges_) names.push_back(k);
     return names;
 }
 
 std::vector<std::string> MetricsCollector::histogram_names() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> rlock(mtx_);
     std::vector<std::string> names;
     for (auto& [k, _] : histograms_) names.push_back(k);
     return names;
 }
 
 std::string MetricsCollector::to_json() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> rlock(mtx_);
     std::ostringstream ss;
     ss << "{\"counters\":{";
     size_t i = 0;
@@ -114,7 +134,7 @@ std::string MetricsCollector::to_json() const {
 }
 
 void MetricsCollector::reset() {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::unique_lock<std::shared_mutex> wlock(mtx_);
     for (auto& [_, v] : counters_) v->store(0);
     gauges_.clear();
     histograms_.clear();

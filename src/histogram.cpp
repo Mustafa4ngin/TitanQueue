@@ -33,10 +33,10 @@ std::unique_ptr<Histogram> Histogram::exponential(double base, double factor, si
 size_t Histogram::find_bucket(double value) const {
     if (bounds_.size() < 2) return 0;
     if (value < bounds_.front()) return 0; // underflow
-    for (size_t i = 1; i < bounds_.size(); ++i) {
-        if (value < bounds_[i]) return i;
-    }
-    return counts_.size() - 1; // overflow
+    // Binary search: O(log N) instead of O(N) linear scan
+    auto it = std::upper_bound(bounds_.begin(), bounds_.end(), value);
+    if (it == bounds_.end()) return counts_.size() - 1; // overflow
+    return static_cast<size_t>(it - bounds_.begin());
 }
 
 void Histogram::record(double value) {
@@ -146,8 +146,8 @@ void Histogram::reset() {
 }
 
 void Histogram::merge(const Histogram& other) {
-    std::lock_guard<std::mutex> lock(mtx_);
-    std::lock_guard<std::mutex> other_lock(other.mtx_);
+    // Use std::scoped_lock to acquire both mutexes atomically (deadlock-free)
+    std::scoped_lock lock(mtx_, other.mtx_);
     if (counts_.size() != other.counts_.size()) return;
     for (size_t i = 0; i < counts_.size(); ++i) {
         counts_[i] += other.counts_[i];
