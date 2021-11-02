@@ -74,8 +74,9 @@ private:
     };
 
     mutable std::mutex mtx_;
-    std::condition_variable cv_;
     std::unordered_map<std::string, Partition> partitions_;
+    // Per-partition CVs: avoids cross-partition spurious wakeups
+    std::unordered_map<std::string, std::shared_ptr<std::condition_variable>> cv_map_;
 };
 
 /// RAII guard for bulkhead partition slot.

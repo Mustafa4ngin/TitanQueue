@@ -10,14 +10,13 @@ CancellationSource::CancellationSource()
 void CancellationSource::cancel() {
     if (state_->cancelled.exchange(true)) return; // already cancelled
 
-    std::vector<std::function<void()>> cbs;
+    // Move callbacks out under lock, fire outside (avoids re-entrancy issues)
+    std::vector<std::pair<uint64_t, std::function<void()>>> cbs;
     {
         std::lock_guard<std::mutex> lock(state_->mtx);
-        for (auto& [id, cb] : state_->callbacks) {
-            cbs.push_back(cb);
-        }
+        cbs = std::move(state_->callbacks);
     }
-    for (auto& cb : cbs) {
+    for (auto& [id, cb] : cbs) {
         if (cb) cb();
     }
 }
@@ -32,16 +31,15 @@ CancellationToken CancellationSource::token() const {
 
 uint64_t CancellationSource::on_cancel(std::function<void()> callback) {
     uint64_t id = state_->next_id.fetch_add(1);
+    bool fire_now = false;
     {
         std::lock_guard<std::mutex> lock(state_->mtx);
-        state_->callbacks.emplace_back(id, std::move(callback));
+        fire_now = state_->cancelled.load();
+        state_->callbacks.emplace_back(id, callback); // copy, keep original
     }
-    // If already cancelled, fire immediately
-    if (state_->cancelled.load()) {
-        std::lock_guard<std::mutex> lock(state_->mtx);
-        for (auto& [cid, cb] : state_->callbacks) {
-            if (cid == id && cb) { cb(); break; }
-        }
+    // Fire outside lock to avoid re-entrancy under mutex
+    if (fire_now && callback) {
+        callback();
     }
     return id;
 }
@@ -79,15 +77,14 @@ void CancellationToken::throw_if_cancelled() const {
 uint64_t CancellationToken::on_cancel(std::function<void()> callback) {
     if (!state_) return 0;
     uint64_t id = state_->next_id.fetch_add(1);
+    bool fire_now = false;
     {
         std::lock_guard<std::mutex> lock(state_->mtx);
-        state_->callbacks.emplace_back(id, std::move(callback));
+        fire_now = state_->cancelled.load();
+        state_->callbacks.emplace_back(id, callback);
     }
-    if (state_->cancelled.load()) {
-        std::lock_guard<std::mutex> lock(state_->mtx);
-        for (auto& [cid, cb] : state_->callbacks) {
-            if (cid == id && cb) { cb(); break; }
-        }
+    if (fire_now && callback) {
+        callback();
     }
     return id;
 }

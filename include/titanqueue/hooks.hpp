@@ -3,6 +3,7 @@
 #include <functional>
 #include <vector>
 #include <mutex>
+#include <memory>
 #include <unordered_map>
 #include <string>
 
@@ -84,8 +85,11 @@ private:
     };
 
     mutable std::mutex mtx_;
-    std::vector<Entry> entries_;
+    // COW: fire() snapshots the shared_ptr; mutations copy-on-write
+    std::shared_ptr<std::vector<Entry>> entries_ = std::make_shared<std::vector<Entry>>();
     uint64_t next_id_ = 1;
+
+    void cow_();
 };
 
 } // namespace titanqueue
