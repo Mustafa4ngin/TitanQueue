@@ -108,31 +108,40 @@ void CronScheduler::run() {
         {
             std::unique_lock<std::mutex> lock(mtx_);
 
-            // Find the earliest next_run
+            // Single pass: find earliest next_run AND collect due jobs
             auto now = Clock::now();
             TimePoint earliest = now + std::chrono::seconds(1);
             for (auto& [id, job] : jobs_) {
-                if (job.enabled && job.next_run < earliest) {
+                if (!job.enabled) continue;
+                if (now >= job.next_run) {
+                    ready.emplace_back(id, job.work);
+                } else if (job.next_run < earliest) {
                     earliest = job.next_run;
                 }
             }
 
-            if (earliest > now) {
+            if (ready.empty() && earliest > now) {
                 cv_.wait_until(lock, earliest, [this] {
                     return !running_.load();
                 });
                 if (!running_) break;
-            }
-
-            now = Clock::now();
-            for (auto& [id, job] : jobs_) {
-                if (job.enabled && now >= job.next_run) {
-                    ready.emplace_back(id, job.work);
+                // Re-check after wakeup
+                now = Clock::now();
+                for (auto& [id, job] : jobs_) {
+                    if (job.enabled && now >= job.next_run) {
+                        ready.emplace_back(id, job.work);
+                    }
                 }
             }
         }
 
-        // Execute outside the lock
+        if (ready.empty()) continue;
+
+        // Execute outside the lock, then batch-update stats
+        struct JobResult { uint64_t id; TimePoint start; Duration dur; bool success; };
+        std::vector<JobResult> results;
+        results.reserve(ready.size());
+
         for (auto& [id, work] : ready) {
             auto start = Clock::now();
             bool success = true;
@@ -141,16 +150,19 @@ void CronScheduler::run() {
             } catch (...) {
                 success = false;
             }
-            auto end = Clock::now();
+            results.push_back({id, start, Clock::now() - start, success});
+        }
 
-            std::lock_guard<std::mutex> lock(mtx_);
-            auto it = jobs_.find(id);
+        // Single lock acquisition for all stat updates
+        std::lock_guard<std::mutex> lock(mtx_);
+        for (auto& r : results) {
+            auto it = jobs_.find(r.id);
             if (it != jobs_.end()) {
                 it->second.run_count++;
-                it->second.last_run = start;
-                it->second.last_duration = end - start;
-                it->second.next_run = start + it->second.interval;
-                if (!success) it->second.failure_count++;
+                it->second.last_run = r.start;
+                it->second.last_duration = r.dur;
+                it->second.next_run = r.start + it->second.interval;
+                if (!r.success) it->second.failure_count++;
             }
         }
     }
