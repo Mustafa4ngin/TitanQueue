@@ -126,6 +126,22 @@ std::string StateSerializer::prettify(const std::string& json, int indent) {
     bool in_string = false;
     std::string indent_str(indent, ' ');
 
+    // Pre-compute indent strings for common levels to avoid repeated concatenation
+    constexpr int kMaxCachedLevel = 16;
+    std::vector<std::string> indent_cache(kMaxCachedLevel);
+    for (int i = 0; i < kMaxCachedLevel; ++i) {
+        indent_cache[i].reserve(i * indent);
+        for (int j = 0; j < i; ++j) indent_cache[i] += indent_str;
+    }
+
+    auto append_indent = [&](int lvl) {
+        if (lvl < kMaxCachedLevel) {
+            result += indent_cache[lvl];
+        } else {
+            for (int j = 0; j < lvl; ++j) result += indent_str;
+        }
+    };
+
     for (size_t i = 0; i < json.size(); ++i) {
         char c = json[i];
 
@@ -146,19 +162,19 @@ std::string StateSerializer::prettify(const std::string& json, int indent) {
                 result += c;
                 result += '\n';
                 level++;
-                for (int j = 0; j < level; ++j) result += indent_str;
+                append_indent(level);
                 break;
             case '}':
             case ']':
                 result += '\n';
                 level--;
-                for (int j = 0; j < level; ++j) result += indent_str;
+                append_indent(level);
                 result += c;
                 break;
             case ',':
                 result += c;
                 result += '\n';
-                for (int j = 0; j < level; ++j) result += indent_str;
+                append_indent(level);
                 break;
             case ':':
                 result += ": ";

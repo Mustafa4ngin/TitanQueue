@@ -1,5 +1,4 @@
 #include <titanqueue/health.hpp>
-#include <iomanip>
 
 namespace titanqueue {
 
@@ -127,6 +126,7 @@ HealthCheckResult HealthChecker::check_utilization(size_t active_threads,
 std::vector<HealthCheckResult> HealthChecker::evaluate(
     const SystemMetrics& metrics) const {
     std::vector<HealthCheckResult> results;
+    results.reserve(4 + custom_checks_.size());
     results.push_back(check_queue_depth(metrics.queue_depth));
     results.push_back(check_failure_rate(metrics.tasks_completed,
                                           metrics.tasks_failed));
@@ -135,9 +135,16 @@ std::vector<HealthCheckResult> HealthChecker::evaluate(
     results.push_back(check_utilization(metrics.active_threads,
                                          metrics.total_threads));
 
-    // Run custom checks
-    std::lock_guard<std::mutex> lock(mtx_);
-    for (auto& [name, check] : custom_checks_) {
+    // Run custom checks (snapshot under lock, execute outside)
+    std::vector<std::function<HealthCheckResult()>> checks;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        checks.reserve(custom_checks_.size());
+        for (auto& [name, check] : custom_checks_) {
+            checks.push_back(check);
+        }
+    }
+    for (auto& check : checks) {
         results.push_back(check());
     }
 
@@ -158,15 +165,23 @@ std::string HealthChecker::report(const SystemMetrics& metrics) const {
     auto results = evaluate(metrics);
     auto status = overall_status(results);
 
-    std::ostringstream ss;
-    ss << "Health Report: " << health_status_str(status) << "\n";
-    ss << "----------------------------------------\n";
+    // Pre-estimate capacity to avoid reallocations
+    std::string out;
+    out.reserve(256 + results.size() * 80);
+    out += "Health Report: ";
+    out += health_status_str(status);
+    out += "\n----------------------------------------\n";
     for (auto& r : results) {
-        ss << "  [" << health_status_str(r.status) << "] "
-           << r.name << ": " << r.message << "\n";
+        out += "  [";
+        out += health_status_str(r.status);
+        out += "] ";
+        out += r.name;
+        out += ": ";
+        out += r.message;
+        out += '\n';
     }
-    ss << "----------------------------------------\n";
-    return ss.str();
+    out += "----------------------------------------\n";
+    return out;
 }
 
 void HealthChecker::add_custom_check(const std::string& name,

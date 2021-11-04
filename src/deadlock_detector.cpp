@@ -30,20 +30,19 @@ void DeadlockDetector::clear_wait(ThreadId thread) {
 }
 
 std::vector<DeadlockDetector::ThreadId> DeadlockDetector::detect_cycle() const {
-    std::lock_guard<std::mutex> lock(mtx_);
-
-    // Build wait-for graph: thread A waits for resource R, held by thread B
-    // So there's an edge A -> B
+    // Snapshot state under lock, then run DFS without holding it
     std::unordered_map<ThreadId, ThreadId> wait_graph;
-
-    for (auto& [thread, resource] : waits_for_) {
-        auto it = resource_owner_.find(resource);
-        if (it != resource_owner_.end() && it->second != thread) {
-            wait_graph[thread] = it->second;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        for (auto& [thread, resource] : waits_for_) {
+            auto it = resource_owner_.find(resource);
+            if (it != resource_owner_.end() && it->second != thread) {
+                wait_graph[thread] = it->second;
+            }
         }
     }
 
-    // DFS for cycle detection
+    // DFS for cycle detection (lock-free)
     std::unordered_set<ThreadId> visited;
     std::unordered_set<ThreadId> in_stack;
 
@@ -55,7 +54,6 @@ std::vector<DeadlockDetector::ThreadId> DeadlockDetector::detect_cycle() const {
 
         while (true) {
             if (in_stack.count(cur)) {
-                // Found cycle — extract it
                 std::vector<ThreadId> cycle;
                 for (size_t i = 0; i < path.size(); ++i) {
                     if (path[i] == cur) {
