@@ -53,7 +53,9 @@ struct TimelineEntry {
 /// Records task lifecycle events in chronological order.
 class Timeline {
 public:
-    Timeline();
+    static constexpr size_t kDefaultCapacity = 100000;
+
+    explicit Timeline(size_t capacity = kDefaultCapacity);
 
     /// Record an event.
     void record(TaskId task_id, EventType event,
@@ -112,6 +114,8 @@ private:
     TimePoint start_time_;
     uint64_t sequence_{0};
     bool has_entries_{false};
+    size_t capacity_;
+    uint64_t evicted_{0};
 };
 
 } // namespace titanqueue

@@ -11,8 +11,11 @@ TokenBucketLimiter::TokenBucketLimiter(double capacity, double refill_rate)
 
 void TokenBucketLimiter::refill() {
     auto now = Clock::now();
-    double elapsed = std::chrono::duration<double>(now - last_refill_).count();
-    tokens_ = std::min(capacity_, tokens_ + elapsed * refill_rate_);
+    auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now - last_refill_).count();
+    if (elapsed_ns <= 0) return;
+    // Integer-based nanosecond arithmetic avoids float drift across many refills
+    double added = static_cast<double>(elapsed_ns) * refill_rate_ / 1e9;
+    tokens_ = std::min(capacity_, tokens_ + added);
     last_refill_ = now;
 }
 

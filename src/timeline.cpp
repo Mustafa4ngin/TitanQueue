@@ -3,7 +3,9 @@
 
 namespace titanqueue {
 
-Timeline::Timeline() : start_time_(Clock::now()) {}
+Timeline::Timeline(size_t capacity) : start_time_(Clock::now()), capacity_(capacity) {
+    entries_.reserve(std::min(capacity, size_t(4096)));
+}
 
 void Timeline::record(TaskId task_id, EventType event,
                       const std::string& metadata) {
@@ -16,6 +18,13 @@ void Timeline::record_at(TaskId task_id, EventType event, TimePoint when,
     if (!has_entries_) {
         start_time_ = when;
         has_entries_ = true;
+    }
+    // Bounded capacity: evict oldest entries when full
+    if (entries_.size() >= capacity_) {
+        size_t evict_count = capacity_ / 10; // evict 10% in batch
+        if (evict_count < 1) evict_count = 1;
+        entries_.erase(entries_.begin(), entries_.begin() + evict_count);
+        evicted_ += evict_count;
     }
     entries_.push_back({task_id, event, when, metadata, ++sequence_});
 }

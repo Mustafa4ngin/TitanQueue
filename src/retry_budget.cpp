@@ -1,4 +1,5 @@
 #include <titanqueue/retry_budget.hpp>
+#include <algorithm>
 
 namespace titanqueue {
 
@@ -54,11 +55,9 @@ void RetryBudget::record_success() {
 size_t RetryBudget::current_retries() const {
     std::lock_guard<std::mutex> lock(mtx_);
     auto cutoff = Clock::now() - window_;
-    size_t count = 0;
-    for (auto& ts : retry_timestamps_) {
-        if (ts >= cutoff) count++;
-    }
-    return count;
+    // Deque is chronologically sorted; binary search for cutoff point
+    auto it = std::lower_bound(retry_timestamps_.begin(), retry_timestamps_.end(), cutoff);
+    return static_cast<size_t>(retry_timestamps_.end() - it);
 }
 
 size_t RetryBudget::max_retries() const { return max_retries_; }
@@ -71,13 +70,11 @@ size_t RetryBudget::remaining() const {
 double RetryBudget::retry_ratio() const {
     std::lock_guard<std::mutex> lock(mtx_);
     auto cutoff = Clock::now() - window_;
-    size_t retries = 0, successes = 0;
-    for (auto& ts : retry_timestamps_) {
-        if (ts >= cutoff) retries++;
-    }
-    for (auto& ts : success_timestamps_) {
-        if (ts >= cutoff) successes++;
-    }
+    // Binary search on chronologically-sorted deques
+    auto r_it = std::lower_bound(retry_timestamps_.begin(), retry_timestamps_.end(), cutoff);
+    auto s_it = std::lower_bound(success_timestamps_.begin(), success_timestamps_.end(), cutoff);
+    size_t retries = static_cast<size_t>(retry_timestamps_.end() - r_it);
+    size_t successes = static_cast<size_t>(success_timestamps_.end() - s_it);
     size_t total = retries + successes;
     return (total > 0) ? static_cast<double>(retries) / total : 0.0;
 }
@@ -85,15 +82,11 @@ double RetryBudget::retry_ratio() const {
 RetryBudget::BudgetStats RetryBudget::stats() const {
     std::lock_guard<std::mutex> lock(mtx_);
     auto s = stats_;
-    // Inline ratio calculation to avoid recursive lock
     auto cutoff = Clock::now() - window_;
-    size_t retries = 0, successes = 0;
-    for (auto& ts : retry_timestamps_) {
-        if (ts >= cutoff) retries++;
-    }
-    for (auto& ts : success_timestamps_) {
-        if (ts >= cutoff) successes++;
-    }
+    auto r_it = std::lower_bound(retry_timestamps_.begin(), retry_timestamps_.end(), cutoff);
+    auto s_it = std::lower_bound(success_timestamps_.begin(), success_timestamps_.end(), cutoff);
+    size_t retries = static_cast<size_t>(retry_timestamps_.end() - r_it);
+    size_t successes = static_cast<size_t>(success_timestamps_.end() - s_it);
     size_t total = retries + successes;
     s.current_ratio = (total > 0) ? static_cast<double>(retries) / total : 0.0;
     return s;
