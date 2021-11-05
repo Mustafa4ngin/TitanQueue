@@ -50,14 +50,14 @@ bool CircuitBreaker::should_allow_request() {
         case CircuitState::Open:
             if (Clock::now() - opened_at_ >= config_.reset_timeout) {
                 transition_to(CircuitState::HalfOpen);
-                return true; // allow test request
+                return true;
             }
             return false;
 
         case CircuitState::HalfOpen:
-            return true; // allow limited requests for testing
+            return true;
     }
-    return false;
+    __builtin_unreachable();
 }
 
 void CircuitBreaker::on_success() {

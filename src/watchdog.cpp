@@ -54,8 +54,11 @@ void TimeoutWatchdog::reset_stats() {
 }
 
 void TimeoutWatchdog::run() {
+    std::vector<WatchEntry> timed_out;
+    timed_out.reserve(16);
+
     while (running_) {
-        std::vector<WatchEntry> timed_out;
+        timed_out.clear();
 
         {
             std::unique_lock<std::mutex> lock(mtx_);
@@ -79,7 +82,6 @@ void TimeoutWatchdog::run() {
             }
         }
 
-        // Fire callbacks outside the lock to avoid deadlocks
         for (auto& entry : timed_out) {
             if (entry.callback) {
                 entry.callback(entry.id);

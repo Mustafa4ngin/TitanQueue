@@ -57,7 +57,12 @@ void DrainController::task_started() {
 
 void DrainController::task_finished() {
     auto prev = in_flight_.fetch_sub(1);
-    if (prev == 1 && state_.load() == DrainState::Draining) {
+    auto current_state = state_.load();
+
+    // Fast path: not draining — skip all lock acquisitions
+    if (current_state != DrainState::Draining) return;
+
+    if (prev == 1) {
         {
             std::lock_guard<std::mutex> lock(mtx_);
             stats_.drain_duration = Clock::now() - drain_start_;
@@ -65,8 +70,7 @@ void DrainController::task_finished() {
         state_ = DrainState::Drained;
         check_drain_complete();
         cv_.notify_all();
-    }
-    if (state_.load() == DrainState::Draining) {
+    } else {
         std::lock_guard<std::mutex> lock(mtx_);
         stats_.tasks_completed_during_drain++;
     }

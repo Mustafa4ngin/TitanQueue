@@ -62,20 +62,30 @@ AffinityPolicy::AffinityPolicy(AffinityStrategy strategy, size_t num_workers)
 
 size_t AffinityPolicy::select_worker(TaskId task_id, size_t num_workers,
                                       const std::vector<WorkerLoad>& worker_loads) {
+    if (num_workers == 0) num_workers = 1;
+
+    // Query affinity map outside policy lock to avoid nested locking
+    int pref = -1;
+    AffinityStrategy strat;
+    {
+        std::lock_guard<std::mutex> lock(mtx_);
+        strat = strategy_;
+    }
+
+    if (strat == AffinityStrategy::Sticky) {
+        pref = affinity_map_.preferred_worker(task_id);
+    }
+
     std::lock_guard<std::mutex> lock(mtx_);
     stats_.total_assignments++;
 
-    if (num_workers == 0) num_workers = 1;
-
-    switch (strategy_) {
+    switch (strat) {
         case AffinityStrategy::Sticky: {
-            int pref = affinity_map_.preferred_worker(task_id);
             if (pref >= 0 && static_cast<size_t>(pref) < num_workers) {
                 stats_.sticky_hits++;
                 return static_cast<size_t>(pref);
             }
             stats_.sticky_misses++;
-            // Fall back to round-robin for new tasks
             return round_robin_counter_.fetch_add(1) % num_workers;
         }
 
