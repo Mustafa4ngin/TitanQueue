@@ -34,7 +34,7 @@ size_t Histogram::find_bucket(double value) const {
     if (bounds_.size() < 2) return 0;
     if (value < bounds_.front()) return 0; // underflow
     // Binary search: O(log N) instead of O(N) linear scan
-    auto it = std::upper_bound(bounds_.begin(), bounds_.end(), value);
+    auto it = std::lower_bound(bounds_.begin(), bounds_.end(), value);
     if (it == bounds_.end()) return counts_.size() - 1; // overflow
     return static_cast<size_t>(it - bounds_.begin());
 }
