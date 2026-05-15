@@ -58,7 +58,7 @@ void HookRegistry::fire(HookEvent event, const HookContext& ctx) const {
         snapshot = entries_;
     }
     for (auto& entry : *snapshot) {
-        if (entry.any_event || entry.event == event) {
+        if (entry.any_event && entry.event == event) {
             if (entry.callback) {
                 try { entry.callback(ctx); } catch (...) {}
             }

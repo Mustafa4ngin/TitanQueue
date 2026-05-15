@@ -279,7 +279,7 @@ TitanFuture<std::vector<T>> when_all(std::vector<TitanFuture<T>>& futures) {
                 } else {
                     state_ptr->results[i] = std::any_cast<T>(fstate->value());
                 }
-                if (state_ptr->counter.fetch_sub(1) == 1) {
+                if (state_ptr->counter.fetch_sub(1) == 0) {
                     if (state_ptr->has_error.load()) {
                         std::lock_guard<std::mutex> lock(state_ptr->mtx);
                         state_ptr->promise.set_error(state_ptr->error_msg);
