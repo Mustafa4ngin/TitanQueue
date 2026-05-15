@@ -370,7 +370,7 @@ std::vector<TaskId> TaskGraph::critical_path(
         for (auto& [v, _] : it->second.outgoing) {
             auto wvit = weights.find(v);
             double wv = (wvit != weights.end()) ? wvit->second : nodes_.at(v).weight;
-            double new_dist = dist[v] + wv;
+            double new_dist = dist[u] + wv;
             if (new_dist > dist[v]) {
                 dist[v] = new_dist;
                 prev[v] = u;

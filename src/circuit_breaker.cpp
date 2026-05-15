@@ -49,7 +49,7 @@ bool CircuitBreaker::should_allow_request() {
 
         case CircuitState::Open:
             if (Clock::now() - opened_at_ >= config_.reset_timeout) {
-                transition_to(CircuitState::Closed);
+                transition_to(CircuitState::HalfOpen);
                 return true;
             }
             return false;
